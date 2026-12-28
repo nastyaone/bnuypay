@@ -1,0 +1,14 @@
+{
+  "extends": "$app/tsconfig",
+  "include": ["src", "test", "*"],
+  "compilerOptions": {
+    "strict": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "types": ["$app/types", "bun"],
+    "paths": { "#lib/*": ["./src/lib/*"] },
+    "ignoreDeprecations": "6.0"
+  }
+}

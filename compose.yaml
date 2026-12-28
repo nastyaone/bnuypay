@@ -1,0 +1,41 @@
+services:
+  pay:
+    image: ${BNUY_IMAGE:-ghcr.io/nastyaone/bnuypay:latest}
+    build: .
+    restart: unless-stopped
+    secrets: [auth_secret]
+    environment:
+      ORIGIN: ${ORIGIN:?Set the public HTTPS origin in .env}
+      BETTER_AUTH_SECRET_FILE: /run/secrets/auth_secret
+      SIGNUPS_ENABLED: ${SIGNUPS_ENABLED:-true}
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-}
+      BTC_API_URL: ${BTC_API_URL:-}
+      LTC_API_URL: ${LTC_API_URL:-}
+      ETH_RPC_URL: ${ETH_RPC_URL:-}
+      BASE_RPC_URL: ${BASE_RPC_URL:-}
+      ARBITRUM_RPC_URL: ${ARBITRUM_RPC_URL:-}
+      OPTIMISM_RPC_URL: ${OPTIMISM_RPC_URL:-}
+      POLYGON_RPC_URL: ${POLYGON_RPC_URL:-}
+      SOL_RPC_URL: ${SOL_RPC_URL:-}
+      USTC_LCD_URL: ${USTC_LCD_URL:-}
+      MONERO_RPC_URL: ${MONERO_RPC_URL:-}
+      COINGECKO_DEMO_KEY: ${COINGECKO_DEMO_KEY:-}
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DB_PATH: /data/bnuy.sqlite
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - data:/data
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+volumes:
+  data:
+secrets:
+  auth_secret:
+    environment: BETTER_AUTH_SECRET

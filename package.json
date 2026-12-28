@@ -1,0 +1,49 @@
+{
+  "name": "bnuy-pay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --bun vite",
+    "build": "bun --bun vite build",
+    "start": "bun build/index.js",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "format": "bun fmt src test scripts package.json tsconfig.json vite.config.ts .github compose.yaml README.md docs/*.md",
+    "format:check": "bun run format --check",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@better-auth/passkey": "^1.7.32",
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource/instrument-serif": "^6.0.0",
+    "@lucide/svelte": "^1.96.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
+    "@scure/base": "^2.5.1",
+    "@sveltejs/adapter-bun": "^1.0.4",
+    "@sveltejs/kit": "^3.7.0",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@web3icons/core": "^4.1.1",
+    "better-auth": "^1.7.32",
+    "decimal.js": "^10.6.0",
+    "motion": "^15.0.3",
+    "multicoin-address-validator": "^0.5.26",
+    "qrcode": "^1.5.4",
+    "svelte": "^5.63.0",
+    "tailwindcss": "^4.3.5",
+    "viem": "^2.58.15",
+    "vite": "^8.4.6"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/qrcode": "^1.5.6",
+    "playwright": "^1.66.1",
+    "sharp": "^0.35.6",
+    "svelte-check": "^4.8.2",
+    "typescript": "6"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  }
+}

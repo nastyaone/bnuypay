@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="109" height="32" viewBox="0 0 109 32" role="img" aria-label="8 themes">
+  <rect width="109" height="32" rx="16" fill="#ffe6f4"/>
+  <path d="M12 3a9 9 0 1 0 0 18c5 0-2-7 5-7 7 0 4-11-5-11M7 10h.2M11 7h.2M16 8h.2" transform="translate(11 7) scale(.75)" stroke="#923865" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="35" y="21" font-family="Verdana, sans-serif" font-size="13" font-weight="bold" fill="#923865">8 themes</text>
+</svg>

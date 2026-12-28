@@ -1,0 +1,259 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource/instrument-serif/latin-400-italic.css";
+@import "@fontsource/instrument-serif/latin-400.css";
+:root {
+  font-family: "Inter Variable", sans-serif;
+  color: #121318;
+  background: #f8f9fb;
+  letter-spacing: -0.018em;
+  font-synthesis: none;
+}
+body {
+  margin: 0;
+}
+::selection {
+  background: #bddaff;
+  color: #111;
+}
+button,
+a,
+input,
+select,
+textarea {
+  font: inherit;
+  letter-spacing: inherit;
+}
+button,
+a {
+  cursor: pointer;
+  transition:
+    transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.2s,
+    background 0.25s,
+    box-shadow 0.3s;
+}
+button:hover:not(:disabled),
+a:hover {
+  transform: translateY(-2px);
+}
+button:active:not(:disabled),
+a:active {
+  transform: scale(0.965);
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+:focus-visible {
+  outline: 3px solid #4986f8;
+  outline-offset: 3px;
+}
+svg.lucide {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.75;
+  flex: none;
+}
+.btn,
+.soft,
+.icon {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 20px;
+  font-weight: 550;
+  font-size: 15px;
+  border-radius: 99px;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+.btn {
+  background: linear-gradient(#2c2d31, #121316);
+  color: white;
+  box-shadow:
+    0 2px 4px #15162114,
+    inset 0 0 0 1px #0002,
+    inset 0 2px 1px #fff3;
+}
+.btn:hover {
+  box-shadow: 0 5px 15px #10162426;
+}
+.soft,
+.icon {
+  background: #eef0f4;
+  color: #15161a;
+}
+.icon {
+  padding: 0;
+  width: 44px;
+  flex: none;
+}
+.soft:hover,
+.icon:hover {
+  background: #e5e8ed;
+}
+.sky {
+  position: relative;
+  isolation: isolate;
+  min-height: 100svh;
+  background: linear-gradient(#fff 0%, #fafcff 31%, #ebf5ff 75%, #9dc8ff);
+  overflow: hidden;
+}
+.sky:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("/sky.webp") center bottom/100% 80% no-repeat;
+  mask-image: linear-gradient(transparent 25%, #0004 52%, black 98%);
+}
+.brand {
+  display: inline-flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 23px;
+  font-weight: 670;
+  letter-spacing: -0.05em;
+  min-height: 44px;
+}
+.brand img {
+  width: 32px;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 27px clamp(22px, 4.2vw, 80px);
+  gap: 12px;
+}
+h1,
+h2,
+h3 {
+  font-weight: 550;
+  letter-spacing: -0.052em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(34px, 4vw, 48px);
+}
+h2 {
+  font-size: 29px;
+}
+h3 {
+  font-size: 21px;
+}
+p {
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.muted {
+  color: #626976;
+  font-size: 15px;
+}
+.sheet {
+  padding: 32px;
+  background: white;
+  border-radius: 30px;
+  box-shadow:
+    0 14px 50px #1939570a,
+    0 1px 5px #1421350a,
+    inset 0 0 0 1px #1623420e;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.field input,
+.field textarea,
+.field select,
+.box {
+  width: 100%;
+  border: 1px solid #e3e5e9;
+  background: #fafbfc;
+  border-radius: 14px;
+  padding: 13px 15px;
+  font-size: 16px;
+  font-weight: 430;
+  color: #15181d;
+  min-width: 0;
+  resize: vertical;
+  transition: 0.2s;
+}
+.field :is(input, textarea, select):focus,
+.box:focus {
+  outline: none;
+  border-color: #98adcf;
+  box-shadow: 0 0 0 4px #5981bf16;
+  background: white;
+}
+.error {
+  font-size: 14px;
+  color: #b11d3c;
+}
+.reveal {
+  animation: appear 0.62s cubic-bezier(0.16, 0.85, 0.25, 1) both;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(12px);
+  }
+}
+dialog {
+  margin: auto;
+  max-width: min(420px, 92vw);
+  outline: none;
+}
+dialog::backdrop {
+  background: #131c2c44;
+  backdrop-filter: blur(10px);
+}
+dialog[open] {
+  animation: appear 0.36s ease-out;
+}
+@media (max-width: 640px) {
+  .top {
+    padding: 17px 19px;
+  }
+  .brand {
+    font-size: 20px;
+    gap: 6px;
+  }
+  .brand img {
+    width: 27px;
+  }
+  .sheet {
+    padding: 23px;
+    border-radius: 24px;
+  }
+  .btn,
+  .soft {
+    padding: 0 16px;
+    font-size: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-delay: 0s !important;
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  .sky:before {
+    background-size: 100% 48%;
+    mask-image: linear-gradient(transparent 52%, black 85%);
+  }
+}
