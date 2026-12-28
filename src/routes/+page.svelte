@@ -2,6 +2,7 @@
   import Brand from "#lib/Brand.svelte";
   import Claim from "#lib/Claim.svelte";
   import Bunny from "#lib/Bunny.svelte";
+  import SocialIcon from "#lib/SocialIcon.svelte";
   import { coins, assets } from "#lib/pay";
   import { ArrowUpRight, X, Link2, Wallet, Send } from "@lucide/svelte";
   import type { PageProps } from "./$types";
@@ -54,11 +55,19 @@
     </section>
   </main>
   <footer>
-    <span>© {new Date().getFullYear()} {data.host}</span><button
-      onclick={() => show(true)}
-    >
-      Privacy
-    </button>
+    <span>© {new Date().getFullYear()} {data.host}</span>
+    <div class="footer-actions">
+      <a
+        class="repo-link"
+        href="https://github.com/nastyaone/bnuypay"
+        target="_blank"
+        rel="noreferrer"
+        aria-label="GitHub"
+        title="GitHub"
+      >
+        <SocialIcon kind="github" size={18} />
+      </a><button onclick={() => show(true)}>Privacy</button>
+    </div>
   </footer>
 </div>
 <dialog bind:this={dialog} class="sheet">
@@ -213,6 +222,23 @@
     align-items: center;
     font-size: 14px;
     color: #303f54;
+  }
+  .footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .repo-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    color: inherit;
+    opacity: 0.78;
+  }
+  .repo-link:hover {
+    opacity: 1;
   }
   @media (max-width: 640px) {
     .how {
