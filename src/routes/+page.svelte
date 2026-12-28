@@ -55,19 +55,20 @@
     </section>
   </main>
   <footer>
-    <span>© {new Date().getFullYear()} {data.host}</span>
-    <div class="footer-actions">
-      <a
-        class="repo-link"
-        href="https://github.com/nastyaone/bnuypay"
-        target="_blank"
-        rel="noreferrer"
-        aria-label="GitHub"
-        title="GitHub"
-      >
-        <SocialIcon kind="github" size={18} />
-      </a><button onclick={() => show(true)}>Privacy</button>
+    <div class="footer-left">
+      <span>© {new Date().getFullYear()} {data.host}</span
+      >{#if data.githubLink}<a
+          class="repo-link"
+          href="https://github.com/nastyaone/bnuypay"
+          target="_blank"
+          rel="noreferrer"
+          aria-label="GitHub"
+          title="GitHub"
+        >
+          <SocialIcon kind="github" size={17} />
+        </a>{/if}
     </div>
+    <button onclick={() => show(true)}>Privacy</button>
   </footer>
 </div>
 <dialog bind:this={dialog} class="sheet">
@@ -223,16 +224,16 @@
     font-size: 14px;
     color: #303f54;
   }
-  .footer-actions {
+  .footer-left {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
   }
   .repo-link {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 44px;
+    min-width: 36px;
     min-height: 44px;
     color: inherit;
     opacity: 0.78;

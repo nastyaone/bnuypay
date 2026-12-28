@@ -38,6 +38,7 @@ Keep `TRUST_CLOUDFLARE=false` unless every request arrives through a trusted Clo
 
 - The example enables signups. To keep the instance private, restrict access at the proxy while you create your account. Set `SIGNUPS_ENABLED=false` before opening access. Existing accounts can still log in.
 - To protect signup and password login, register your hostname in Cloudflare Turnstile. Set `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TURNSTILE_ENABLED=true`. The app requires both keys when enabled.
+- Set `GITHUB_LINK_ENABLED=false` to hide the GitHub icon in the landing page footer.
 - Apply changes with `docker compose up -d --pull never`. Test sign-in on your public domain and register a backup passkey.
 
 ## Store and update

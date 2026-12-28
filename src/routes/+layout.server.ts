@@ -2,6 +2,7 @@ import {
   activeSession,
   origin,
   signups,
+  githubLink,
   turnstile,
   db,
   isAdmin,
@@ -31,6 +32,7 @@ export async function load({ request, route, setHeaders }) {
     user: session?.user.name,
     siteKey: turnstile ? env.TURNSTILE_SITE_KEY : "",
     signups,
+    githubLink,
     host: new URL(origin).host,
   };
 }

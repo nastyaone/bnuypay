@@ -42,6 +42,7 @@ function flag(name: string, fallback: boolean) {
   return value === "true";
 }
 export const signups = flag("SIGNUPS_ENABLED", true);
+export const githubLink = flag("GITHUB_LINK_ENABLED", true);
 export const turnstile = flag(
   "TURNSTILE_ENABLED",
   !local || !!(env.TURNSTILE_SECRET_KEY || env.TURNSTILE_SITE_KEY),
