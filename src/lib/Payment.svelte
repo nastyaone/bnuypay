@@ -58,6 +58,7 @@
     error = $state(""),
     copied = $state(false),
     copiedAmount = $state(false),
+    copiedLn = $state(false),
     loading = $state(false),
     verifying = $state(false),
     manualOpen = $state(false),
@@ -105,6 +106,9 @@
         : "",
   );
   let methods = $derived(paymentMethods(p));
+  let lightningHandle = $derived(
+    p.slug && page.data.host ? `${p.slug}@${page.data.host}` : "",
+  );
   const remaining = $derived(Math.max(0, Math.ceil((expires - now) / 1000)));
 
   function formatSats(btcAmount: string): string {
@@ -284,6 +288,7 @@
       expanded = false;
       copied = false;
       copiedAmount = false;
+      copiedLn = false;
       if (
         document.startViewTransition &&
         !matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -321,6 +326,17 @@
       setTimeout(() => (copiedAmount = false), 1700);
     } catch {
       error = "Copy the amount shown above.";
+    }
+  }
+
+  async function copyLightningAddress() {
+    if (!lightningHandle) return;
+    try {
+      await navigator.clipboard.writeText(lightningHandle);
+      copiedLn = true;
+      setTimeout(() => (copiedLn = false), 1700);
+    } catch {
+      error = "Copy the Lightning address shown above.";
     }
   }
 
@@ -681,34 +697,84 @@
                       Send {coin} only on {networkLabel(coin, intent.network)}.
                     </p>
                   {/if}
-                  <div class="destination">
-                    <button
-                      class="target"
-                      aria-expanded={expanded}
-                      onclick={() => (expanded = !expanded)}
-                      title={expanded ? "Collapse" : "Show full value"}
-                    >
-                      {#if expanded}<span class="full reveal">
-                          {copyTarget}
-                        </span>{:else}{copyTarget.slice(
-                          0,
-                          10,
-                        )}…{copyTarget.slice(-9)}{/if}
-                    </button>
-                    <button
-                      aria-label={coin === "LN"
-                        ? "Copy invoice"
-                        : "Copy address"}
-                      class="copy"
-                      onclick={copyAddress}
-                    >
-                      {#if copied}<Check class="reveal" />{:else}<Copy />{/if}
-                    </button>
-                  </div>
-                  {#if copiedAmount || copied || coin === "USTC"}
+                  {#if coin === "LN" && lightningHandle}
+                    <div class="destination-stack">
+                      <div class="destination-row">
+                        <button
+                          class="target labeled"
+                          aria-expanded={expanded}
+                          onclick={() => (expanded = !expanded)}
+                          title={expanded ? "Collapse" : "Show full invoice"}
+                        >
+                          <span class="dest-label">Invoice</span>
+                          {#if expanded}<span class="full reveal">
+                              {copyTarget}
+                            </span>{:else}<span class="dest-mono"
+                              >{copyTarget.slice(0, 10)}…{copyTarget.slice(
+                                -9,
+                              )}</span
+                            >{/if}
+                        </button>
+                        <button
+                          aria-label="Copy invoice"
+                          class="copy"
+                          onclick={copyAddress}
+                        >
+                          {#if copied}<Check class="reveal" />{:else}<Copy
+                            />{/if}
+                        </button>
+                      </div>
+                      <div class="destination-row">
+                        <button
+                          type="button"
+                          class="target labeled"
+                          onclick={copyLightningAddress}
+                          title="Copy Lightning address"
+                        >
+                          <span class="dest-label">Lightning address</span>
+                          <span class="dest-value">{lightningHandle}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Copy Lightning address"
+                          class="copy"
+                          onclick={copyLightningAddress}
+                        >
+                          {#if copiedLn}<Check class="reveal" />{:else}<Copy
+                            />{/if}
+                        </button>
+                      </div>
+                    </div>
+                  {:else}
+                    <div class="destination">
+                      <button
+                        class="target"
+                        aria-expanded={expanded}
+                        onclick={() => (expanded = !expanded)}
+                        title={expanded ? "Collapse" : "Show full value"}
+                      >
+                        {#if expanded}<span class="full reveal">
+                            {copyTarget}
+                          </span>{:else}{copyTarget.slice(
+                            0,
+                            10,
+                          )}…{copyTarget.slice(-9)}{/if}
+                      </button>
+                      <button
+                        aria-label={coin === "LN"
+                          ? "Copy invoice"
+                          : "Copy address"}
+                        class="copy"
+                        onclick={copyAddress}
+                      >
+                        {#if copied}<Check class="reveal" />{:else}<Copy />{/if}
+                      </button>
+                    </div>
+                  {/if}
+                  {#if copiedAmount || copied || copiedLn || coin === "USTC"}
                     <div class="hint" role="status">
-                      {#if copiedAmount}Amount copied{:else if copied}{coin ===
-                        "LN"
+                      {#if copiedAmount}Amount copied{:else if copiedLn}Lightning
+                        address copied{:else if copied}{coin === "LN"
                           ? "Invoice"
                           : "Address"} copied
                       {:else}Enter the exact USTC amount manually.{/if}
@@ -975,7 +1041,15 @@
   .payment.dark .checkout {
     box-shadow:
       inset 0 0 0 1px #ffffff16,
-      0 18px 50px #00000055;
+      0 14px 36px #00000048,
+      0 2px 6px #00000030;
+  }
+  .payment.dark .method:hover:enabled {
+    background: color-mix(in srgb, var(--ink) 5%, var(--paper));
+    box-shadow:
+      inset 0 0 0 1px #ffffff2e,
+      0 18px 44px #00000066,
+      0 4px 10px #00000040;
   }
   .payment.dark .qr {
     background: #fff;
@@ -1077,8 +1151,15 @@
     font-size: 17px;
     font-weight: 550;
     box-shadow:
-      0 3px 12px #20386008,
+      inset 0 0 0 1px #1726420a,
+      0 3px 12px #20386009,
       0 1px 2px #2038600d;
+  }
+  .method {
+    transition:
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.22s ease;
   }
   .lightning {
     display: flex;
@@ -1087,7 +1168,15 @@
     flex-wrap: wrap;
   }
   .method:hover:enabled {
-    box-shadow: 0 8px 20px #20386018;
+    transform: translateY(-1.5px) scale(1.006);
+    box-shadow:
+      inset 0 0 0 1px #17264216,
+      0 10px 26px #20386016,
+      0 2px 6px #2038600e;
+  }
+  .method:active:enabled {
+    transform: translateY(0) scale(0.985);
+    transition-duration: 0.12s;
   }
   .method:disabled {
     opacity: 1;
@@ -1098,6 +1187,20 @@
   }
   .method img {
     width: 36px;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .method:hover:enabled img {
+    transform: scale(1.06);
+  }
+  .method > :global(svg.lucide) {
+    color: color-mix(in srgb, var(--ink) 45%, transparent);
+    transition:
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.22s ease;
+  }
+  .method:hover:enabled > :global(svg.lucide) {
+    transform: translateX(3px);
+    color: var(--ink);
   }
   small {
     font-size: 13px;
@@ -1216,6 +1319,7 @@
       animation: unfold 0.56s 0.06s cubic-bezier(0.18, 0.84, 0.23, 1.08) both;
     }
     .request .destination,
+    .request .destination-stack,
     .request .action,
     .request .subtle,
     .request .hint,
@@ -1358,9 +1462,16 @@
     border-radius: min(18px, var(--curve));
     font-size: 16px;
     text-align: left;
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.2s ease;
   }
   .network-option:hover {
+    transform: translateY(-1px);
     background: color-mix(in srgb, var(--ink) 9%, var(--paper));
+  }
+  .network-option:active {
+    transform: scale(0.985);
   }
   .network-option img {
     border-radius: 50%;
@@ -1377,6 +1488,13 @@
     width: 18px;
     height: 18px;
     flex: none;
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.2s ease;
+  }
+  .network-option:hover > :global(svg.lucide) {
+    transform: translateX(3px);
+    color: var(--ink);
   }
   .subtle :global(svg.lucide),
   .copy-amount :global(svg.lucide),
@@ -1447,6 +1565,50 @@
     padding: 2px 4px 2px 16px;
     border-radius: min(16px, var(--curve));
     gap: 4px;
+  }
+  .destination-stack {
+    background: var(--wash);
+    border-radius: min(18px, var(--curve));
+    overflow: hidden;
+  }
+  .destination-row {
+    display: flex;
+    align-items: center;
+    padding: 4px 6px 4px 16px;
+    gap: 6px;
+  }
+  .destination-row + .destination-row {
+    border-top: 1px solid var(--line);
+  }
+  .target.labeled {
+    display: grid;
+    gap: 2px;
+    padding: 7px 0;
+    font-family: inherit;
+    min-width: 0;
+  }
+  .dest-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--fade);
+    line-height: 1.2;
+    letter-spacing: 0;
+  }
+  .dest-mono {
+    font-family: ui-monospace, monospace;
+    font-size: 13.5px;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dest-value {
+    font-size: 14px;
+    font-weight: 520;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .target {
     font: 13px/1.5 monospace;
