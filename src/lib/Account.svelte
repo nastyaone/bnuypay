@@ -8,8 +8,8 @@
     EyeOff,
   } from "@lucide/svelte";
   import Brand from "./Brand.svelte";
+  import ModelBunny from "./ModelBunny.svelte";
   import Verify from "./Verify.svelte";
-  import { hop } from "./hop";
   import { post } from "./pay";
   let { signup = false } = $props();
   let username = $state(""),
@@ -63,12 +63,9 @@
     <div class="sheet mx-auto max-w-[430px] reveal">
       {#key verifying}
         <div class="reveal grid gap-5">
-          <img
-            src="/bnuy.webp"
-            class="size-20 mx-auto"
-            alt=""
-            {@attach hop()}
-          />
+          <div class="mascot">
+            <ModelBunny pose={signup ? "Waving" : "Sitting"} />
+          </div>
           {#if verifying}
             <h2 class="text-center">One quick check</h2>
             <p class="text-center muted">
@@ -162,5 +159,11 @@
   }
   .sheet {
     width: 100%;
+  }
+  .mascot {
+    width: 96px;
+    height: 96px;
+    margin: 0 auto;
+    filter: drop-shadow(0 10px 10px #33579820) drop-shadow(0 1px 2px #29449312);
   }
 </style>

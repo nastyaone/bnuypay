@@ -1,6 +1,6 @@
 services:
   pay:
-    image: ${BNUY_IMAGE:-ghcr.io/nastyaone/bnuypay:latest}
+    image: ${BNUY_IMAGE:-ghcr.io/nastyaone/bnuypay:1}
     build: .
     restart: unless-stopped
     secrets: [auth_secret]

@@ -45,14 +45,14 @@ Keep `TRUST_CLOUDFLARE=false` unless every request arrives through a trusted Clo
 
 Compose keeps SQLite in the named volume `data` at `/data/bnuy.sqlite`. Back up the volume while the app is stopped or use SQLite's online backup API. Keep a separate backup of `.env`. Test restores before upgrading.
 
-For a source install, pull the new code and run `docker compose up -d --build`. To use a published image instead, set `BNUY_IMAGE=ghcr.io/nastyaone/bnuypay:latest` or pin a release tag. Forks use their own owner and repository name.
+For a source install, pull the new code and run `docker compose up -d --build`. To use a published image instead, Compose defaults to `ghcr.io/nastyaone/bnuypay:1`. Set `BNUY_IMAGE` to pin an exact version (`1.0.0`), minor (`1.0`), major (`1`), or `latest`. Forks use their own owner and repository name.
 
 ```sh
 docker compose pull pay
 docker compose up -d --no-build --pull never
 ```
 
-CI builds pull requests and publishes images after checks pass on pushes to `main` or a `v*` tag. The first package may be private. Give readers access before sharing the image.
+CI checks pull requests and `main` without pushing images. Pushing a semver tag such as `v1.0.0` runs all checks, publishes versioned tags (`1.0.0`, `1.0`, `1`, and `latest` for stable releases) to GHCR, and creates a GitHub Release. Pre-release tags such as `v1.1.0-rc.1` do not move `latest` or major/minor tags. The first package may be private; set its visibility to Public in GitHub Packages before sharing.
 
 ## Payment privacy
 
