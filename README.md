@@ -16,9 +16,9 @@ Accept BTC, Lightning, ETH, SOL, XMR, LTC, USDC, USDT, and USTC across Ethereum,
 
 ![Choose a network, scan a QR code, and confirm on-chain for Bunny](docs/images/checkout-flow.webp)
 
-Choose from 12 illustrated themes in light or dark mode, 10 self-hosted fonts, and three layouts. Preview your typeface on your name and bio or the whole payment interface. New pages include the interactive bunny by default. Every published page generates its own Open Graph and X preview card.
+Choose from 12 themes in light or dark mode, 10 fonts, and three layouts.
 
-![All 12 Bnuy Pay themes in light and dark mode](docs/images/theme-pairs.png)
+![Bunny's payment page in Dusk, Sakura, Aurora, Cloud, and Iris](docs/images/themes.webp)
 
 Manage addresses, track confirmed payments, and read supporter messages from one dashboard. Accounts use usernames, passwords, and optional passkeys, never an email address.
 
