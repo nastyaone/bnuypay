@@ -6,7 +6,15 @@
       "name": "bnuy-pay",
       "dependencies": {
         "@better-auth/passkey": "^1.7.32",
+        "@fontsource-variable/dm-sans": "^6.0.1",
+        "@fontsource-variable/fraunces": "^6.0.2",
         "@fontsource-variable/inter": "^6.0.1",
+        "@fontsource-variable/jetbrains-mono": "^6.0.1",
+        "@fontsource-variable/lora": "^6.0.1",
+        "@fontsource-variable/nunito": "^6.0.1",
+        "@fontsource-variable/outfit": "^6.0.0",
+        "@fontsource-variable/playfair-display": "^6.0.1",
+        "@fontsource-variable/space-grotesk": "^6.0.1",
         "@fontsource/instrument-serif": "^6.0.0",
         "@lucide/svelte": "^1.96.0",
         "@napi-rs/canvas": "^1.2.1",
@@ -63,7 +71,23 @@
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
+    "@fontsource-variable/dm-sans": ["@fontsource-variable/dm-sans@6.0.1", "", {}, "sha512-NXYgAz6Vo5EysD6x3RMBwYd8tjtoy5ZYGzZmwVUaeZibDHbkgduquIQnaba653dzoCbQdXCURIGOHoBZUCpMDA=="],
+
+    "@fontsource-variable/fraunces": ["@fontsource-variable/fraunces@6.0.2", "", {}, "sha512-XPrCYBSld7FrpOBTETVF52TcdmHpbs0b69ICQTBhzjuGeNMEVECN1BKXeilAOpjdsMXPYdIxzzFq9/4ohxyI4w=="],
+
     "@fontsource-variable/inter": ["@fontsource-variable/inter@6.0.1", "", {}, "sha512-VFakf7imBMTVCdtuReS2pq/Bg7oD+aN6iEl50LgA9Xtw8+IiI94JDRfTNhzbtSrOB5a30GddSB0xLOxqvaa8Hw=="],
+
+    "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@6.0.1", "", {}, "sha512-pEUszzkFWBr/FrxImOcZTdfCiTFD1iZZzgQUfz78UpTJdCBpvJvixxseHjzBzlwPRW31JtKlJ8xT7jCurnUqOg=="],
+
+    "@fontsource-variable/lora": ["@fontsource-variable/lora@6.0.1", "", {}, "sha512-1fPtwynkNqGzY6aM5zlGQxA+akDED07+AdyQw49XWrSuk9Zt13AcLop6Y1PovZaygMz8p69xfboiveoglqFsvQ=="],
+
+    "@fontsource-variable/nunito": ["@fontsource-variable/nunito@6.0.1", "", {}, "sha512-F6mASrzArPyGJWAeMdOsan5cLml6bpAsDKNBCK8MwHkbB9B1f4xfJRLDh4DRL1QDTxSU1tplFIFa3bYIpcvYpg=="],
+
+    "@fontsource-variable/outfit": ["@fontsource-variable/outfit@6.0.0", "", {}, "sha512-hwzsy4fgMO65Rmb3brRQT2LE3EhrgPX7iK+gHWy/hoqcOCPSWXjHmKgtbR0Of690AaCdJ8p0WN6NxHqRHr1T9A=="],
+
+    "@fontsource-variable/playfair-display": ["@fontsource-variable/playfair-display@6.0.1", "", {}, "sha512-B4OlQd9TevJ37IcT9n5Bdxh5UCnnALbQ2v+c5GLtAiblL0QptKZ6oMN5LpZQt3qZygaCP2vzSXKiXNd66GtylQ=="],
+
+    "@fontsource-variable/space-grotesk": ["@fontsource-variable/space-grotesk@6.0.1", "", {}, "sha512-Ao3YgLXRRPgzwOa57VNGdGcLIoc/bIf8AGRt70Tz3+YoWTKUZAY1540aO3QkX5L5Yj345ze+1vh4AkQS8LimxA=="],
 
     "@fontsource/instrument-serif": ["@fontsource/instrument-serif@6.0.0", "", {}, "sha512-pUP1DxGYTtO3t8fmo7wSJwQa5wXtvyG+As1nTWqtwGuIdvfowd2TKgqTMiL7Vo3lKHsPr8bHi2vGLiCGhDBhXw=="],
 

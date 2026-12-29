@@ -5,7 +5,13 @@ import {
   type Image,
 } from "@napi-rs/canvas";
 import { readFile } from "node:fs/promises";
-import { assets, paymentMethods, themes, type Profile } from "../pay";
+import {
+  assets,
+  paymentMethods,
+  backgroundFor,
+  typefaces,
+  type Profile,
+} from "../pay";
 
 GlobalFonts.registerFromPath(
   "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
@@ -15,6 +21,19 @@ GlobalFonts.registerFromPath(
   "node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2",
   "Instrument",
 );
+
+for (const face of typefaces) {
+  if (face.id === "Serif" || face.id === "Grotesk") continue;
+  const dir = face.name.toLowerCase().replaceAll(" ", "-");
+  GlobalFonts.registerFromPath(
+    "node_modules/@fontsource-variable/" +
+      dir +
+      "/files/" +
+      dir +
+      "-latin-wght-normal.woff2",
+    face.id,
+  );
+}
 
 const artwork = new Map<string, Promise<Image>>();
 function image(path: string) {
@@ -39,8 +58,7 @@ function image(path: string) {
 
 export async function renderShare(p: Profile, format: "x" | "og") {
   const methods = paymentMethods(p);
-  const [base, ink, paper, art] = themes[p.theme] ?? themes.Cloud;
-  const dark = p.theme === "Midnight";
+  const { base, ink, paper, art, dark, opacity, filter } = backgroundFor(p);
   const [bg, mark, bunny, ...icons] = await Promise.all([
     image(art),
     image("/mark.svg"),
@@ -53,6 +71,9 @@ export async function renderShare(p: Profile, format: "x" | "og") {
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, 1200, h);
   const scale = Math.max(1200 / bg.width, h / bg.height);
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.filter = filter;
   ctx.drawImage(
     bg,
     (1200 - bg.width * scale) / 2,
@@ -60,6 +81,7 @@ export async function renderShare(p: Profile, format: "x" | "og") {
     bg.width * scale,
     bg.height * scale,
   );
+  ctx.restore();
   const wash = ctx.createLinearGradient(0, 0, 850, h);
   wash.addColorStop(0, dark ? "#0c0f18ed" : "#ffffffee");
   wash.addColorStop(0.54, base + "ad");
@@ -184,7 +206,7 @@ export async function renderShare(p: Profile, format: "x" | "og") {
       (serif ? "400 " : "700 ") +
       size +
       "px " +
-      (serif ? "Instrument" : mono ? "DejaVu Sans Mono" : "Inter");
+      (serif ? "Instrument" : p.font === "Grotesk" ? "Inter" : p.font);
     ctx.wordSpacing = (mono ? 0 : size * 0.065) + "px";
     ctx.letterSpacing = -size * (serif ? 0.027 : 0.055) + "px";
   }

@@ -4,6 +4,7 @@
   import AddressEditor from "#lib/AddressEditor.svelte";
   import { hop } from "#lib/hop";
   import FeeMeter from "#lib/FeeMeter.svelte";
+  import FontPicker from "#lib/FontPicker.svelte";
   import Recommended from "#lib/Recommended.svelte";
   import { typicalFee } from "#lib/fees";
   import Payment from "#lib/Payment.svelte";
@@ -13,7 +14,7 @@
   import {
     post,
     themes,
-    fonts,
+    palette,
     shapes,
     layouts,
     bunnySizes,
@@ -125,6 +126,11 @@
     busy = $state(false),
     dialog: HTMLDialogElement,
     newPageDialog = $state<HTMLDialogElement>();
+  const themeNames = Object.keys(themes) as Profile["theme"][];
+  const dark = $derived(p ? palette(p).dark : false);
+  const badgeOptions = $derived(
+    p ? Array.from(new Set([p.recommended ?? "LN", ...paymentMethods(p)])) : [],
+  );
   let openWallet = $state<Coin | null>(null);
   async function changeAddresses(coin: Coin, entries: Receiver[]) {
     if (!p || busy) throw Error("Wait for your changes to finish saving.");
@@ -835,7 +841,23 @@
                 </button>
               </div>
             {:else if tab === "Design"}
-              <h2>Design</h2>
+              <div class="design-heading">
+                <h2 class="text-black">Design</h2>
+                <div class="modes" role="group" aria-label="Theme mode">
+                  <button
+                    aria-pressed={!dark}
+                    onclick={() => {
+                      if (p) p.dark = false;
+                    }}>Light</button
+                  >
+                  <button
+                    aria-pressed={dark}
+                    onclick={() => {
+                      if (p) p.dark = true;
+                    }}>Dark</button
+                  >
+                </div>
+              </div>
               <div>
                 <div class="design-heading">
                   <h4>Theme</h4>
@@ -852,22 +874,40 @@
                   </div>
                 </div>
                 <div class="swatches">
-                  {#each Object.entries(themes) as [name, t]}<button
+                  {#each themeNames as name}
+                    <button
                       onclick={() => {
-                        if (p) p.theme = name as Profile["theme"];
+                        if (p) {
+                          p.dark = dark;
+                          p.theme = name;
+                        }
                       }}
                       aria-pressed={p.theme === name}
                     >
-                      <span
-                        style:background={`${t[0]} url("${t[3]}") center bottom/cover no-repeat`}
-                        style:color={t[1]}
-                      >
-                        {#if p.theme === name}<Check />{/if}
+                      <span>
+                        <img
+                          src={palette({ theme: name, dark }).thumbnail}
+                          alt=""
+                        />
+                        {#if p.theme === name}<i><Check /></i>{/if}
                       </span>{name}
-                    </button>{/each}
+                    </button>
+                  {/each}
                 </div>
               </div>
-              {#each [["Layout", "layout", layouts], ["Typeface", "font", fonts], ["Corners", "shape", shapes]] as const as [label, key, values] (label)}
+              <div>
+                <h4>Typeface</h4>
+                <FontPicker
+                  {p}
+                  onchange={(id, ui) => {
+                    if (p) {
+                      p.font = id;
+                      p.uiFont = ui;
+                    }
+                  }}
+                />
+              </div>
+              {#each [["Layout", "layout", layouts], ["Corners", "shape", shapes]] as const as [label, key, values] (label)}
                 <div>
                   <h4>{label}</h4>
                   <div class="choices">
@@ -934,11 +974,28 @@
               >
                 <span>
                   Show Recommended badge<small>
-                    Next to Lightning on your payment page
+                    {paymentMethods(p).includes(p.recommended ?? "LN")
+                      ? "Next to " +
+                        assets[p.recommended ?? "LN"][0] +
+                        " on your payment page"
+                      : "Add an active wallet to show the badge"}
                   </small>
                 </span>
                 <span class="track" aria-hidden="true"></span>
               </button>
+              {#if p.showRecommended !== false}
+                <div class="design-heading">
+                  <h4>Recommended method</h4>
+                  <ChoiceMenu
+                    label="Recommended method"
+                    options={badgeOptions}
+                    value={p.recommended ?? "LN"}
+                    onchange={(value) => {
+                      if (p) p.recommended = value;
+                    }}
+                  />
+                </div>
+              {/if}
             {:else}
               <div>
                 <div class="flex items-center justify-between gap-2">
@@ -987,7 +1044,9 @@
                         <span class="wallet-coin">
                           {#if c === "LN"}<span>
                               LN<span class="ln-name"> · Lightning</span>
-                            </span><Recommended />{:else}{c}{/if}
+                            </span><Recommended
+                              title="Recommended for small Bitcoin tips with a Lightning wallet"
+                            />{:else}{c}{/if}
                         </span>
                         <small>{walletSubtitle(c, p)}</small>
                       </span>
@@ -1539,27 +1598,74 @@
     gap: 14px 8px;
     font-size: 13px;
   }
-  .swatches button {
+  .modes {
     display: flex;
-    flex-direction: column;
-    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    border-radius: 24px;
+    background: #f1f3f6;
+    padding: 4px;
+  }
+  .modes button {
+    min-width: 64px;
+    font-weight: 550;
+    border-radius: 24px;
+    padding: 8px 11px;
+  }
+  .modes button[aria-pressed="true"] {
+    color: #121318;
+    background: white;
+    box-shadow: 0 1px 5px #1c253020;
+  }
+  .swatches {
+    margin-top: 14px;
+    column-gap: 12px;
+  }
+  .swatches button {
+    font-weight: 500;
+    color: #515968;
+  }
+  .swatches button[aria-pressed="true"] {
+    font-weight: 650;
+    color: #101319;
   }
   .swatches span {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    margin: 0 auto 6px;
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1px #17274418;
-    transition: transform 0.2s ease;
+    position: relative;
+    display: block;
+    aspect-ratio: 1.42;
+    overflow: hidden;
+    border-radius: 14px;
+    margin-bottom: 7px;
   }
-  .swatches button:hover span {
-    transform: scale(1.06);
+  .swatches img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.4s;
+  }
+  .swatches button:hover img {
+    transform: scale(1.09);
   }
   .swatches [aria-pressed="true"] span {
-    outline: 1.5px solid #222;
-    outline-offset: 3px;
+    outline: 2px solid #191b20;
+    outline-offset: 2px;
+  }
+  .swatches i {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    color: white;
+    background: #141519;
+  }
+  .swatches :global(svg.lucide) {
+    width: 13px;
+    height: 13px;
+    stroke-width: 2.6;
   }
   .wallet-toggle,
   .wallet-heading {
@@ -1689,9 +1795,13 @@
     .preview {
       position: static;
     }
+    .swatches {
+      font-size: 12px;
+      gap: 12px 8px;
+    }
     .swatches span {
-      width: 36px;
-      height: 36px;
+      border-radius: 10px;
+      aspect-ratio: 1.15;
     }
   }
 </style>

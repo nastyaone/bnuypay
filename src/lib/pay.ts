@@ -133,21 +133,90 @@ export const requiredConfirmations: Record<Coin, number> = {
   USTC: 2,
   XMR: 2,
 };
+// Light background, light ink and dark background for each illustration.
 export const themes = {
-  Cloud: ["#e4f0ff", "#121621", "#fff", "/sky.webp"],
-  Dusk: ["#fdece4", "#24191c", "#fffdfb", "/theme-dusk.webp"],
-  Sakura: ["#fcebf0", "#2f1720", "#fffafb", "/theme-sakura.webp"],
-  Iris: ["#ecebff", "#1d1a33", "#fdfdff", "/theme-iris.webp"],
-  Mist: ["#e4f2eb", "#13261d", "#f9fffc", "/theme-mist.webp"],
-  Dune: ["#f5efe6", "#26211b", "#fffdf9", "/theme-dune.webp"],
-  Lagoon: ["#e3f4f6", "#11242b", "#f8feff", "/theme-lagoon.webp"],
-  Midnight: ["#0c0f18", "#f4f6fc", "#171c28", "/theme-midnight.webp"],
+  Cloud: ["#e4f0ff", "#121621", "#101a38"],
+  Dusk: ["#ffeae1", "#351820", "#30142b"],
+  Sakura: ["#ffedf5", "#381728", "#321629"],
+  Iris: ["#ecebff", "#201935", "#1f173c"],
+  Mist: ["#e4f2eb", "#13261d", "#0c272b"],
+  Dune: ["#fff0d9", "#36221b", "#321b23"],
+  Lagoon: ["#e3fafa", "#102d38", "#042333"],
+  Midnight: ["#e4e6ff", "#141b36", "#0c0f24"],
+  Aurora: ["#dcf8f2", "#14263a", "#071d32"],
+  Alpine: ["#e6f0ff", "#182844", "#131a34"],
+  Meadow: ["#eff9de", "#193426", "#102c29"],
+  Ember: ["#ffe7d7", "#411f18", "#2b141b"],
 } as const;
+
+export function palette({
+  theme,
+  dark = theme === "Midnight",
+}: Pick<Profile, "theme" | "dark">) {
+  const [base, ink, night] = themes[theme] ?? themes.Cloud;
+  const path = "/scenes/" + theme + (dark ? "-dark" : "");
+  return {
+    dark,
+    base: dark ? night : base,
+    ink: dark ? "#fafaff" : ink,
+    paper: dark ? night : "#ffffff",
+    art: path + ".webp",
+    thumbnail: path + "-thumb.webp",
+  };
+}
+// Keep the original soft backgrounds that have no decorative elements.
+const originals: Partial<Record<Profile["theme"], string>> = {
+  Cloud: "/sky.webp",
+  Dusk: "/theme-dusk.webp",
+  Iris: "/theme-iris.webp",
+  Mist: "/theme-mist.webp",
+  Dune: "/theme-dune.webp",
+};
+export function backgroundFor(
+  p: Pick<Profile, "theme" | "dark" | "intensity">,
+) {
+  const theme = palette(p);
+  const subtle = p.intensity === "Subtle";
+  const original = subtle && !theme.dark ? originals[p.theme] : undefined;
+  const softened = subtle && !original;
+  return {
+    ...theme,
+    art: original ?? theme.art,
+    original: !!original,
+    opacity: softened ? 0.48 : original || p.intensity === "Vivid" ? 1 : 0.74,
+    filter: softened
+      ? "blur(10px) saturate(0.82)"
+      : p.intensity === "Vivid"
+        ? "saturate(1.24) contrast(1.03)"
+        : "none",
+  };
+}
 export const bunnySizes = ["Small", "Medium", "Large"] as const;
 export const bunnyPoses = ["Sitting", "Sleeping", "Waving"] as const;
 export const intensities = ["Subtle", "Normal", "Vivid"] as const;
 export const layouts = ["Classic", "Compact", "Split"];
-export const fonts = ["Grotesk", "Serif", "Mono"];
+export const typefaces = [
+  { id: "Grotesk", name: "Inter" },
+  { id: "Serif", name: "Instrument Serif" },
+  { id: "Outfit", name: "Outfit" },
+  { id: "Fraunces", name: "Fraunces" },
+  { id: "Nunito", name: "Nunito" },
+  { id: "Space", name: "Space Grotesk" },
+  { id: "Lora", name: "Lora" },
+  { id: "DM", name: "DM Sans" },
+  { id: "Playfair", name: "Playfair Display" },
+  { id: "Mono", name: "JetBrains Mono" },
+];
+export const fonts = typefaces.map((f) => f.id);
+export function fontFamily(id: string) {
+  const face = typefaces.find((f) => f.id === id) ?? typefaces[0];
+  return (
+    '"' +
+    face.name +
+    (face.id === "Serif" ? "" : " Variable") +
+    '", "Inter Variable", sans-serif'
+  );
+}
 export const shapes = ["Round", "Soft", "Square"];
 export const defaultPresets = ["5", "10", "25", "50"];
 
@@ -203,6 +272,9 @@ export type Profile = {
   name: string;
   bio: string;
   theme: keyof typeof themes;
+  dark?: boolean;
+  uiFont?: boolean;
+  recommended?: Coin;
   layout: string;
   font: string;
   shape: string;
@@ -276,6 +348,9 @@ export function fresh(slug: string): Profile {
     name: slug,
     bio: "",
     theme: "Cloud",
+    dark: false,
+    uiFont: false,
+    recommended: "LN",
     layout: "Classic",
     font: "Grotesk",
     shape: "Round",
@@ -283,7 +358,7 @@ export function fresh(slug: string): Profile {
     presets: [...defaultPresets],
     links: [],
     networks: [...defaultNetworks],
-    bunny: false,
+    bunny: true,
     bunnySize: "Medium",
     bunnyPose: "Sitting",
     intensity: "Normal",
