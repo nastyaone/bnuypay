@@ -149,46 +149,45 @@ export const themes = {
   Ember: ["#ffe7d7", "#411f18", "#2b141b"],
 } as const;
 
+// These source illustrations are also used to render the alternate modes.
+export const originalArt = {
+  Cloud: "/sky.webp",
+  Dusk: "/theme-dusk.webp",
+  Sakura: "/theme-sakura.webp",
+  Iris: "/theme-iris.webp",
+  Mist: "/theme-mist.webp",
+  Dune: "/theme-dune.webp",
+  Lagoon: "/theme-lagoon.webp",
+  Midnight: "/theme-midnight.webp",
+};
+
 export function palette({
   theme,
   dark = theme === "Midnight",
 }: Pick<Profile, "theme" | "dark">) {
   const [base, ink, night] = themes[theme] ?? themes.Cloud;
   const path = "/scenes/" + theme + (dark ? "-dark" : "");
+  const original = theme in originalArt && dark === (theme === "Midnight");
   return {
     dark,
     base: dark ? night : base,
     ink: dark ? "#fafaff" : ink,
     paper: dark ? night : "#ffffff",
-    art: path + ".webp",
+    art: original
+      ? originalArt[theme as keyof typeof originalArt]
+      : path + ".webp",
     thumbnail: path + "-thumb.webp",
   };
 }
-// Keep the original soft backgrounds that have no decorative elements.
-const originals: Partial<Record<Profile["theme"], string>> = {
-  Cloud: "/sky.webp",
-  Dusk: "/theme-dusk.webp",
-  Iris: "/theme-iris.webp",
-  Mist: "/theme-mist.webp",
-  Dune: "/theme-dune.webp",
-};
 export function backgroundFor(
   p: Pick<Profile, "theme" | "dark" | "intensity">,
 ) {
   const theme = palette(p);
   const subtle = p.intensity === "Subtle";
-  const original = subtle && !theme.dark ? originals[p.theme] : undefined;
-  const softened = subtle && !original;
   return {
     ...theme,
-    art: original ?? theme.art,
-    original: !!original,
-    opacity: softened ? 0.48 : original || p.intensity === "Vivid" ? 1 : 0.74,
-    filter: softened
-      ? "blur(10px) saturate(0.82)"
-      : p.intensity === "Vivid"
-        ? "saturate(1.24) contrast(1.03)"
-        : "none",
+    opacity: subtle ? 0.42 : 1,
+    filter: p.intensity === "Vivid" ? "saturate(1.65)" : "none",
   };
 }
 export const bunnySizes = ["Small", "Medium", "Large"] as const;

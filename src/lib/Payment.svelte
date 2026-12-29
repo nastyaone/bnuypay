@@ -390,7 +390,6 @@
       preview,
       opening: opening && !preview,
       dark: theme.dark,
-      original: theme.original,
     },
   ]}
   style:--bunny-size={p.bunnySize === "Small"
@@ -1025,12 +1024,7 @@
     position: relative;
     isolation: isolate;
     background: var(--bg);
-    --wash: linear-gradient(
-      #ffffffda,
-      #ffffff80 39%,
-      transparent 76%,
-      #ffffff73
-    );
+    --wash: linear-gradient(#ffffffd8, transparent 58%);
 
     color: var(--ink);
     padding: 56px 18px 22px;
@@ -1134,23 +1128,16 @@
       opacity 0.25s,
       filter 0.25s;
   }
+  .payment:is(.Cloud, .Dusk, .Sakura, .Iris, .Ember) {
+    --art-size: 100% min(65%, 480px);
+    --wash: linear-gradient(
+      #fff,
+      #fff calc(100% - min(65%, 480px)),
+      transparent 92%
+    );
+  }
   .payment.dark {
-    --wash:
-      radial-gradient(
-        ellipse 430px 54% at 50% 30%,color-mix(
-          in srgb,var(--bg) 82%,transparent
-        ),transparent
-      ),linear-gradient(
-        color-mix(in srgb,var(--bg) 26%,transparent),
-        transparent 68%,color-mix(in srgb,var(--bg) 74%,transparent)
-      );
-  }
-  .payment.original {
-    --wash: linear-gradient(#ffffffd8,transparent 58%);
-  }
-  .payment.original.Cloud {
-    --wash: linear-gradient(#fff,transparent 90%);
-    --art-size: 100% min(65%,480px);
+    --wash: linear-gradient(var(--bg), transparent 65%);
   }
   @media (prefers-reduced-motion: no-preference) {
     .payment::after {

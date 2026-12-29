@@ -1,134 +1,130 @@
-// Run with bun scripts/landscapes.ts to rebuild the paired, grain-textured illustrations.
-import { createCanvas } from "@napi-rs/canvas";
+// bun scripts/landscapes.ts rebuilds alternate color grades and picker previews.
+// Keep the original WebPs intact, including the landing page sky.
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { mkdirSync } from "node:fs";
+import { originalArt, palette, themes } from "../src/lib/pay";
+
 mkdirSync("static/scenes", { recursive: true });
-const palettes = {
-  Cloud: [
-    "86c4ff eafaff ffffff e0edff 9ebff4",
-    "101a48 5377c0 bbd5ff 5979b9 283e83",
-  ],
-  Dusk: [
-    "ffa499 ffe4a9 ffaa80 ed7067 ad425b",
-    "351940 ce516f ff995f 933460 421c4d",
-  ],
-  Sakura: [
-    "ffdae9 fff4de ffb9cd f888ad cd4276",
-    "361b43 914575 ffadcd cb4a87 682457",
-  ],
-  Iris: [
-    "bfafff ffe3fa e8c0ff a68aef 714ac5",
-    "1c1648 7955c9 f7b4ff 8d59db 45219b",
-  ],
-  Mist: [
-    "bee3da f2f9da a7ceaf 579d88 236761",
-    "0a2835 35737a 86d4bc 29766e 073e48",
-  ],
-  Dune: [
-    "ffdaa1 fff0cd fcc576 e59652 b85a36",
-    "362039 a5504a ffa75b b95338 682541",
-  ],
-  Lagoon: [
-    "72e0eb fff8d8 70e6da 03b7c8 007cb3",
-    "02203e 036c8e 43ffe5 0097aa 003862",
-  ],
-  Midnight: [
-    "a1bafb f9dcff a69ced 686bce 44428d",
-    "080e28 36448d 99aaff 383478 161539",
-  ],
-  Aurora: [
-    "76ddd1 f9fbd6 72dacf 539eca 5059a7",
-    "061631 0d4765 51ffd0 1d8897 123058",
-  ],
-  Alpine: [
-    "9ccfff ffecdf b4c9f1 6788c2 2f507e",
-    "101733 7f6097 dcbef2 53528b 192750",
-  ],
-  Meadow: [
-    "acdeff fff8c7 c4e984 89c453 42844e",
-    "132943 457578 b7d86f 387963 123f44",
-  ],
-  Ember: [
-    "ffbf78 ffefaf f6a143 d95322 982832",
-    "271532 a43338 ff9733 cf362a 601935",
-  ],
+
+type Theme = keyof typeof themes;
+type Source = keyof typeof originalArt;
+const textures: Record<Theme, Source> = {
+  ...(Object.fromEntries(
+    Object.keys(originalArt).map((name) => [name, name]),
+  ) as Record<Source, Source>),
+  Alpine: "Mist",
+  Meadow: "Dune",
+  Aurora: "Midnight",
+  Ember: "Dusk",
 };
-for (const [i, [name, pair]] of Object.entries(palettes).entries())
+
+// Zenith, horizon and the color of the brightest cloud or deepest shadow.
+const grades = {
+  Cloud: ["101a38 315898 93b8e4"],
+  Dusk: ["30142b 9e425d f2ab89"],
+  Sakura: ["321629 813758 e391b3"],
+  Iris: ["1f173c 51489c b5acf8"],
+  Mist: ["0c272b 34605d 0b2d32"],
+  Dune: ["321b23 995746 502631"],
+  Lagoon: ["042333 26829a 032943"],
+  Midnight: ["e4e6ff a6b5e3 f9f5ff"],
+  Aurora: ["ddf6f7 8ac4d2 e1fff9", "071d32 184269 579da1"],
+  Alpine: ["edf6ff e0eaff 6d91bc", "131a34 5a6386 132141"],
+  Meadow: ["f3fbe8 e8f2bf 7bab68", "102c29 496f54 133832"],
+  Ember: ["ffefe0 ffa36f fff1bd", "2b141b 9c3932 ff9954"],
+};
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp = (t: number) => Math.max(0, Math.min(1, t));
+
+for (const theme of Object.keys(themes) as Theme[]) {
+  const source = textures[theme];
+  const image = await loadImage("static" + originalArt[source]);
+  const { width, height } = image;
   for (const dark of [false, true]) {
-    const [sky, haze, far, mid, near] = pair[+dark]
-      .split(" ")
-      .map((v) => "#" + v);
-    const canvas = createCanvas(1600, 1200),
-      c = canvas.getContext("2d");
-    let seed = i + 124;
-    function rand() {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
+    const { art, thumbnail } = palette({ theme, dark });
+    const canvas = createCanvas(width, height),
+      ctx = canvas.getContext("2d");
+    if (theme !== source) {
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
     }
-    function gradient(y: number, end: number, ...colors: string[]) {
-      const g = c.createLinearGradient(0, y, 0, end);
-      colors.forEach((v, j) => g.addColorStop(j / (colors.length - 1), v));
-      return g;
-    }
-    c.fillStyle = gradient(0, 930, sky, haze);
-    c.fillRect(0, 0, 1600, 1200);
-    if (name === "Aurora" || name === "Iris")
-      for (let j = 0; j < 3; j++)
-        for (let k = 0; k < 1600; k += 2) {
-          const b =
-            720 +
-            155 * Math.sin(k / 270 + j * 1.9) +
-            55 * Math.sin(k / 130 + j);
-          c.fillStyle = gradient(
-            b - 430,
-            b + 150,
-            far + "00",
-            (j === 1 ? "#ff8aff" : far) + "55",
-            haze + "00",
+    ctx.drawImage(image, 0, 0);
+    if (art !== originalArt[source]) {
+      const colors = grades[theme];
+      const [top, horizon, detail] = (colors[+dark] ?? colors[0])
+        .split(" ")
+        .map((hex) => [0, 2, 4].map((k) => parseInt(hex.slice(k, k + 2), 16)));
+      const pixels = ctx.getImageData(0, 0, width, height);
+      const data = pixels.data;
+      // Separate texture from the smooth sky ramps in sky.cpp and themes.cpp.
+      const cloudRamp = {
+        Cloud: [125, 236, 255],
+        Dusk: [189, 242, 243],
+        Sakura: [206, 243, 246],
+        Iris: [190, 239, 246],
+      };
+      for (let x = 0; x < width; x++) {
+        const u = x / width;
+        const ridge =
+          0.085 *
+          Math.abs(
+            Math.sin(u * 11) +
+              0.34 * Math.sin(u * 31) +
+              0.17 * Math.sin(u * 84) +
+              0.05 * Math.cos(u * 220),
           );
-          c.fillRect(k, b - 430, 2, 580);
+        const ribbon = 0.58 + 0.13 * Math.cos(u * 7) + 0.035 * Math.sin(u * 16);
+        // Sample from the top down so the raised alpine ridges read untouched rows.
+        for (let y = 0; y < height; y++) {
+          const v = y / height,
+            k = (y * width + x) * 4;
+          const row =
+            theme === "Alpine"
+              ? Math.floor((v + ridge * v * (1 - v) * 4) * height)
+              : y;
+          const idx = 4 * (Math.min(height - 1, row) * width + x);
+          const green = data[idx + 1];
+          let amount = 0;
+          if (source === "Mist") amount = (229 - green) / 77;
+          else if (source === "Dune") amount = (238 - green) / 78;
+          else if (source === "Lagoon") amount = (218 - data[idx]) / 115;
+          else if (source === "Midnight")
+            amount = (green - 9 - 24 * v * v) / 75;
+          else {
+            const [low, high, lit] = cloudRamp[source];
+            const sky = mix(
+              low,
+              high,
+              source === "Cloud"
+                ? 1 - v
+                : clamp(((1 - v) * 1024) / 967.5) ** 0.85,
+            );
+            const value = source === "Cloud" ? data[idx] : green;
+            amount =
+              (clamp((v - 0.4) * 6) * (value - sky - 2)) /
+              Math.max(23, lit - sky);
+          }
+          const veil =
+            theme === "Aurora"
+              ? Math.exp(-(((v - ribbon) / 0.12) ** 2)) *
+                (0.5 + 0.5 * Math.cos(u * 9))
+              : 0;
+          for (let j = 0; j < 3; j++) {
+            const base = mix(top[j], horizon[j], v ** 1.5);
+            const color = mix(base, detail[j], clamp(amount));
+            data[k + j] = mix(
+              color,
+              (dark ? [36, 188, 153] : [187, 255, 215])[j],
+              veil * 0.58,
+            );
+          }
         }
-    c.save();
-    c.translate(0, 510);
-    c.scale(1, 0.575);
-    for (let j = 0; j < 4; j++) {
-      const color = [far, mid, mid, near][j];
-      function ridge(u: number) {
-        const wave =
-          Math.sin(u / 310 + i + j * 2.6) * 85 + Math.cos(u / 151 + j) * 31;
-        if (name === "Lagoon") return 747 + j * 96 + wave * j * 0.15;
-        if (name === "Alpine")
-          return (
-            720 + j * 105 - Math.abs(((u + 130 * j) % 520) - 260) * 1.12 + wave
-          );
-        if (name === "Cloud")
-          return 705 + j * 116 + 90 * Math.cos(u / 142 + j * 2) + wave * 0.5;
-        return 753 + j * 98 + wave;
       }
-      c.beginPath();
-      c.moveTo(0, 1200);
-      for (let u = 0; u <= 1600; u += 2) c.lineTo(u, ridge(u));
-      c.lineTo(1600, 1200);
-      c.fillStyle = gradient(
-        650 + j * 95,
-        1000 + j * 90,
-        color,
-        j % 2 ? haze : near,
-      );
-      c.fill();
+      ctx.putImageData(pixels, 0, 0);
+      await Bun.write("static" + art, canvas.toBuffer("image/webp", 90));
     }
-    c.restore();
-    // Keep the content area quiet and leave color at the horizon.
-    c.fillStyle = gradient(0, 1200, sky + "f5", sky + "95", haze + "50");
-    c.fillRect(0, 0, 1600, 1200);
-    const pixels = c.getImageData(0, 0, 1600, 1200);
-    for (let k = 0; k < pixels.data.length; k += 4) {
-      const grain = (rand() - 0.5) * 8;
-      for (let j = 0; j < 3; j++) pixels.data[k + j] += grain;
-    }
-    c.putImageData(pixels, 0, 0);
-    const path = "static/scenes/" + name + (dark ? "-dark" : "");
-    await Bun.write(path + ".webp", canvas.toBuffer("image/webp", 83));
     const small = createCanvas(240, 180);
     small.getContext("2d").drawImage(canvas, 0, 0, 240, 180);
-    await Bun.write(path + "-thumb.webp", small.toBuffer("image/webp", 90));
+    await Bun.write("static" + thumbnail, small.toBuffer("image/webp", 90));
   }
+}

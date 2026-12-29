@@ -7,6 +7,7 @@ import {
   fonts,
   themes,
   palette,
+  backgroundFor,
   detectSocialIcon,
 } from "../src/lib/pay";
 import { validAddress, validate } from "../src/lib/server/validate";
@@ -159,4 +160,17 @@ test("each theme has distinct light and dark backgrounds and thumbnails", async 
     }
   }
   expect(paths.size).toBe(48);
+});
+
+test("intensity preserves the selected scene, including the landing sky", () => {
+  expect(palette({ theme: "Cloud", dark: false }).art).toBe("/sky.webp");
+  for (const theme of Object.keys(themes) as (keyof typeof themes)[]) {
+    for (const dark of [false, true]) {
+      for (const intensity of ["Subtle", "Normal", "Vivid"] as const) {
+        expect(backgroundFor({ theme, dark, intensity }).art).toBe(
+          palette({ theme, dark }).art,
+        );
+      }
+    }
+  }
 });
