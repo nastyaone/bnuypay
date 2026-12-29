@@ -1,4 +1,10 @@
-import { readFileSync } from "node:fs";
+import {
+  readFileSync,
+  chmodSync,
+  existsSync,
+  closeSync,
+  openSync,
+} from "node:fs";
 import { Database } from "bun:sqlite";
 import { APIError } from "better-auth/api";
 import { betterAuth } from "better-auth";
@@ -15,6 +21,7 @@ import {
   coins,
   type Profile,
 } from "../pay";
+import { paymentAccess } from "./access";
 import { createIntents } from "./intents";
 const authSecret =
   !building && env.BETTER_AUTH_SECRET_FILE
@@ -55,18 +62,25 @@ if (
   throw Error("Set both Turnstile keys or set TURNSTILE_ENABLED=false");
 if (!building && new URL(origin).origin !== origin)
   throw Error("ORIGIN must be an origin without a path or trailing slash");
-export const db = new Database(
-  building ? ":memory:" : env.DB_PATH || "bnuy.sqlite",
-  { create: true },
-);
+const dbPath = building ? ":memory:" : env.DB_PATH || "bnuy.sqlite";
+if (dbPath !== ":memory:") {
+  closeSync(openSync(dbPath, "a", 0o600));
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    if (existsSync(dbPath + suffix)) chmodSync(dbPath + suffix, 0o600);
+  }
+}
+export const db = new Database(dbPath, { create: true });
 db.exec(
   "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON",
 );
+const secret = authSecret || crypto.randomUUID() + crypto.randomUUID();
+export const checkout = paymentAccess(secret);
 export const auth = betterAuth({
   database: db,
   appName: "Bnuy Pay",
   baseURL: origin,
-  secret: authSecret || crypto.randomUUID() + crypto.randomUUID(),
+  secret,
+  advanced: { ipAddress: { ipAddressHeaders: ["x-bnuy-client"] } },
   emailAndPassword: {
     enabled: true,
     disableSignUp: !signups,
@@ -147,7 +161,7 @@ export function isAdmin(id: string) {
   );
 }
 export function cleanup() {
-  db.query("DELETE FROM pages WHERE expires<=?").run(Date.now());
+  db.query("DELETE FROM pages WHERE expires>0 AND expires<=?").run(Date.now());
 }
 export function pagesOf(id: string) {
   cleanup();
@@ -199,7 +213,11 @@ export function available(s: string) {
   )
     return false;
   cleanup();
-  return !db.query("SELECT 1 FROM pages WHERE slug=?").get(s);
+  return !db
+    .query(
+      "SELECT 1 FROM pages WHERE slug=? UNION ALL SELECT 1 FROM published_names WHERE slug=?",
+    )
+    .get(s, s);
 }
 export const claim = db.transaction((id: string, s: string) => {
   if (!available(s)) error(409, "This link is no longer available.");
@@ -224,5 +242,102 @@ export function profile(row: Row): Profile {
   }
   return p;
 }
+db.exec(`CREATE TABLE IF NOT EXISTS security_events(owner TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS event_owner ON security_events(owner,at);
+CREATE TRIGGER IF NOT EXISTS record_signin AFTER INSERT ON session BEGIN
+ INSERT INTO security_events VALUES(NEW.userId,'Session started',unixepoch('subsec')*1000); END;
+CREATE TRIGGER IF NOT EXISTS record_passkey AFTER INSERT ON passkey BEGIN
+ INSERT INTO security_events VALUES(NEW.userId,'Passkey added',unixepoch('subsec')*1000); END;
+CREATE TRIGGER IF NOT EXISTS record_passkey_removal AFTER DELETE ON passkey BEGIN
+ INSERT INTO security_events VALUES(OLD.userId,'Passkey removed',unixepoch('subsec')*1000); END;
+CREATE TRIGGER IF NOT EXISTS trim_security_events AFTER INSERT ON security_events BEGIN
+ DELETE FROM security_events WHERE owner=NEW.owner AND rowid IN (SELECT rowid FROM security_events WHERE owner=NEW.owner ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 50); END;`);
+export function recordEvent(owner: string, action: string) {
+  db.query("INSERT INTO security_events VALUES(?,?,?)").run(
+    owner,
+    action,
+    Date.now(),
+  );
+}
+function sessionDevice(agent: string | null) {
+  const ua = agent ?? "";
+  const mobile = /Android|iPhone|iPad|Mobile/i.test(ua);
+  const browser = /Edg[AiOS]*\//i.test(ua)
+    ? "Edge"
+    : /Firefox|FxiOS/i.test(ua)
+      ? "Firefox"
+      : /OPR\//.test(ua)
+        ? "Opera"
+        : /Chrome|CriOS/i.test(ua)
+          ? "Chrome"
+          : /Safari/i.test(ua)
+            ? "Safari"
+            : "";
+  const system = /Android/.test(ua)
+    ? "Android"
+    : /iPhone|iPad|Windows|CrOS|Macintosh|Linux/.exec(ua)?.[0];
+  const platform =
+    system === "Macintosh" ? "macOS" : system === "CrOS" ? "ChromeOS" : system;
+  return {
+    mobile,
+    label: [browser, platform].filter(Boolean).join(" on ") || "Unknown device",
+  };
+}
+
+export function securitySummary(id: string, currentId: string) {
+  const sessions = db
+    .query<
+      { id: string; createdAt: string; userAgent: string | null },
+      [string]
+    >(
+      "SELECT id,createdAt,userAgent FROM session WHERE userId=? AND julianday(expiresAt)>julianday('now') ORDER BY createdAt DESC",
+    )
+    .all(id);
+  return {
+    sessions: sessions
+      .sort((a, b) => Number(b.id === currentId) - Number(a.id === currentId))
+      .map((s) => ({
+        id: s.id,
+        current: s.id === currentId,
+        createdAt: s.createdAt,
+        device: sessionDevice(s.userAgent),
+      })),
+    passkeys: db
+      .query<{ id: string; name: string | null; createdAt: string }, [string]>(
+        "SELECT id,name,createdAt FROM passkey WHERE userId=? ORDER BY createdAt DESC",
+      )
+      .all(id),
+    activity: db
+      .query<{ at: number; action: string }, [string]>(
+        "SELECT at,action FROM security_events WHERE owner=? ORDER BY at DESC,rowid DESC LIMIT 15",
+      )
+      .all(id),
+  };
+}
 export const intents = createIntents(db);
+// NULL is live, zero is unpublished and reserved, positive deadlines are first drafts.
+// Only the first migration infers history. Legacy drafts with a wallet may have been public.
+db.transaction(() => {
+  if (
+    !db
+      .query(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='published_names'",
+      )
+      .get()
+  ) {
+    db.exec(`CREATE TABLE published_names(slug TEXT PRIMARY KEY, owner TEXT NOT NULL);
+     INSERT INTO published_names SELECT slug,'' FROM intents GROUP BY slug HAVING count(DISTINCT owner)>1;
+     INSERT OR IGNORE INTO published_names SELECT DISTINCT p.slug,'' FROM pages p JOIN intents i ON p.slug=i.slug AND p.owner<>i.owner;
+     INSERT OR IGNORE INTO published_names SELECT slug,owner FROM pages WHERE expires IS NULL OR expires=0
+       OR EXISTS (SELECT 1 FROM json_each(profile,'$.wallets'))
+       OR EXISTS (SELECT 1 FROM intents WHERE intents.slug=pages.slug);
+     INSERT OR IGNORE INTO published_names SELECT slug,owner FROM intents ORDER BY created;
+     UPDATE pages SET expires=0 WHERE (expires IS NOT NULL AND slug IN (SELECT slug FROM published_names))
+       OR slug IN (SELECT slug FROM published_names WHERE owner='');`);
+  }
+  db.exec(`CREATE TRIGGER IF NOT EXISTS reserve_published_name AFTER UPDATE OF expires ON pages WHEN NEW.expires IS NULL
+ BEGIN INSERT OR IGNORE INTO published_names VALUES(NEW.slug,NEW.owner); END;
+ CREATE TRIGGER IF NOT EXISTS reject_retired_name BEFORE INSERT ON pages WHEN EXISTS(SELECT 1 FROM published_names WHERE slug=NEW.slug)
+ BEGIN SELECT RAISE(ABORT,'Reserved payment link'); END;`);
+}).immediate();
 if (!building) intents.startBackground();

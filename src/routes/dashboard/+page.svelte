@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import Brand from "#lib/Brand.svelte";
   import AddressEditor from "#lib/AddressEditor.svelte";
   import { hop } from "#lib/hop";
   import FeeMeter from "#lib/FeeMeter.svelte";
@@ -35,6 +34,7 @@
     detectSocialIcon,
     isEvmCoin,
     networkLabel,
+    tokenInfo,
     type Profile,
     type Coin,
     type Fiat,
@@ -44,15 +44,12 @@
     Wallet,
     UserRound,
     ArrowLeftRight,
-    Settings2,
     Copy,
     ExternalLink,
     Clock3,
     Check,
     Plus,
     Minus,
-    Fingerprint,
-    LogOut,
     ArrowUpRight,
     Link2,
     Link2Off,
@@ -62,7 +59,12 @@
     X,
   } from "@lucide/svelte";
   import type { PageProps } from "./$types";
-  import { invalidate, replaceState } from "$app/navigation";
+  import {
+    beforeNavigate,
+    goto,
+    invalidate,
+    replaceState,
+  } from "$app/navigation";
   import { confirmationSound } from "#lib/chime";
   type OwnedPage = {
     slug: string;
@@ -135,7 +137,7 @@
       while (autoSavePromise) await autoSavePromise;
       const draft = $state.snapshot(p);
       setReceivers(draft, coin, entries);
-      if (!expires && !paymentMethods(draft).length)
+      if (expires === null && !paymentMethods(draft).length)
         throw Error(
           "Add another receiving address or unpublish before pausing the last one.",
         );
@@ -201,7 +203,6 @@
     ["Design", Palette],
     ["Wallets", Wallet],
     ["Transactions", ArrowLeftRight],
-    ["Account", Settings2],
   ] as const;
   let bunnyOptions = $derived(
     p?.layout === "Classic"
@@ -360,20 +361,21 @@
       busy = false;
     }
   }
-  async function passkey() {
+  async function dismissReview(id: string) {
+    if (busy) return;
     busy = true;
     error = "";
     try {
-      const { client } = await import("#lib/client");
-      const r = await client.passkey.addPasskey({ name: "Bnuy Pay" });
-      if (r.error) throw Error("Passkey setup was cancelled or unavailable.");
-      toast("Passkey connected");
+      await post("dismiss-review", { id });
+      await invalidate("app:transactions");
+      toast("Review dismissed");
     } catch (e) {
       fail(e);
     } finally {
       busy = false;
     }
   }
+
   async function copy() {
     if (!p) return;
     try {
@@ -383,645 +385,659 @@
       error = "Copy the link from your address bar.";
     }
   }
-  async function logout() {
-    try {
-      await post("auth/sign-out");
-      location.assign("/");
-    } catch (e) {
-      fail(e);
+  // Opening Account can happen before the editor's debounce timer fires.
+  beforeNavigate(({ to, cancel }) => {
+    if (to?.route.id !== "/dashboard/account" || !p) return;
+    if (busy) {
+      cancel();
+      return;
     }
+    if (unfinishedLink) {
+      if (!confirm("Leave without saving the incomplete social link?"))
+        cancel();
+      return;
+    }
+    if (autoSavePromise || snapshot(p) !== savedSnap) {
+      cancel();
+      void saveBeforeLeaving(to.url);
+    }
+  });
+
+  async function saveBeforeLeaving(url: URL) {
+    while (autoSavePromise) await autoSavePromise;
+    if (!p || busy || unfinishedLink) return;
+    if (snapshot(p) !== savedSnap) await runAutoSave(snapshot(p));
+    if (snapshot(p) === savedSnap) await goto(url);
   }
 </script>
 
-<svelte:head><title>Dashboard • Bnuy Pay</title></svelte:head>
-<div class="dash">
-  <header class="top">
-    <Brand />
-    <div class="flex items-center gap-2 min-w-0">
-      <button
-        class="truncate min-h-11 font-medium"
-        onclick={() => (tab = "Account")}
-      >
-        {data.user}
-      </button>
-      {#if data.isAdmin}<a href="/admin" class="admin-badge">Admin</a>{/if}
-    </div>
-  </header>
-  <main class="reveal">
-    {#if p}
-      {#if data.isAdmin || pagesList.length > 1}
-        <div class="page-bar" role="region" aria-label="Your pages">
-          {#each pagesList as pg (pg.slug)}
-            <button
-              type="button"
-              class={["page-pill", { selected: pg.slug === p.slug }]}
-              aria-current={pg.slug === p.slug ? "page" : undefined}
-              disabled={busy}
-              onclick={() => selectPage(pg.slug)}
-            >
-              <span class={["page-dot", { live: !pg.expires }]}
-              ></span>/{pg.slug}
-            </button>
-          {/each}
-          {#if data.isAdmin}
-            <button
-              type="button"
-              class="page-pill new-page-btn"
-              disabled={busy}
-              onclick={() => newPageDialog?.showModal()}
-            >
-              <Plus />New page
-            </button>
-          {/if}
-        </div>
-      {/if}
-      <div class="summary">
-        <div>
-          <div class="flex items-center gap-3">
-            <h1>/{p.slug}</h1>
-            {#if expires}<span class="status">
-                <Clock3 />{[
-                  Math.floor(time / 3600),
-                  Math.floor(time / 60) % 60,
-                  time % 60,
-                ]
-                  .map((n) => String(n).padStart(2, "0"))
-                  .join(":")}
-              </span>
-            {:else}<span class="status live">Published</span>{/if}
-          </div>
-          {#if expires}<p class="muted mt-2">
-              Publish before the timer ends to keep your link.
-            </p>
-          {:else}<div class="flex items-center gap-3 mt-1 muted">
-              <a
-                class="flex items-center gap-2"
-                href={"/" + p.slug}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {page.data.host}/{p.slug}<ExternalLink />
-              </a><button aria-label="Copy link" onclick={copy}>
-                <Copy />
-              </button>
-            </div>{/if}
-        </div>
-        <div class="flex items-center gap-3">
-          {#if unfinishedLink}<span class="save-state">
-              Link incomplete
-            </span>{:else if saveState !== "idle"}
-            <span
-              class={["save-state", saveState]}
-              role="status"
-              aria-live="polite"
-            >
-              {#if saveState === "saving"}<LoaderCircle
-                  class="animate-spin"
-                />Saving…{:else if saveState === "saved"}<Check
-                />Saved{:else}Not saved{/if}
-            </span>
-          {/if}
-          {#if expires}
-            <button class="btn" disabled={busy} onclick={() => save("publish")}>
-              Publish page<ArrowUpRight />
-            </button>
-          {:else}
-            <button
-              class="soft"
-              disabled={busy}
-              onclick={() => save("unpublish")}
-            >
-              Unpublish
-            </button>
-          {/if}
-        </div>
-      </div>
-      <nav>
-        {#each tabs as [name, Icon]}<button
-            class={tab === name ? "selected" : ""}
-            onclick={() => {
-              if (name === "Transactions") openTransactions();
-              else tab = name;
-              error = "";
-            }}
+<svelte:head
+  ><title>{data.isAdmin ? "My pages" : "My page"} • Bnuy Pay</title
+  ></svelte:head
+>
+<main class="reveal">
+  {#if p}
+    {#if data.isAdmin || pagesList.length > 1}
+      <div class="page-bar" role="region" aria-label="Your pages">
+        {#each pagesList as pg (pg.slug)}
+          <button
+            type="button"
+            class={["page-pill", { selected: pg.slug === p.slug }]}
+            aria-current={pg.slug === p.slug ? "page" : undefined}
+            disabled={busy}
+            onclick={() => selectPage(pg.slug)}
           >
-            <Icon />{name}
-          </button>{/each}
-      </nav>
-    {:else}
-      <div class="mx-auto max-w-xl text-center py-16">
-        <img src="/bnuy.webp" class="size-32 mx-auto" alt="" {@attach hop()} />
-        <h1 class="my-6">Choose your link</h1>
-        {#if page.url.searchParams.has("lost")}<p class="mb-5">
-            Your account is ready. That link was just claimed.
-          </p>{/if}
-        <Claim user />
-        <div class="mt-14 flex gap-2 justify-center">
-          <button class="soft" onclick={() => (tab = "Account")}>
-            Account
-          </button><button class="soft" onclick={openTransactions}>
-            Transactions
+            <span class={["page-dot", { live: pg.expires === null }]}
+            ></span>/{pg.slug}
           </button>
-        </div>
+        {/each}
+        {#if data.isAdmin}
+          <button
+            type="button"
+            class="page-pill new-page-btn"
+            disabled={busy}
+            onclick={() => newPageDialog?.showModal()}
+          >
+            <Plus />New page
+          </button>
+        {/if}
       </div>
     {/if}
-    {#if error}<p class="error my-4" role="alert">{error}</p>{/if}
-    {#key tab}
-      <div class="reveal">
-        {#if tab === "Transactions"}
-          <div class="sheet">
-            <div class="flex items-center justify-between gap-3 flex-wrap">
-              <h2>Transactions</h2>
-              <div class="flex items-center gap-2">
-                {#if pagesList.length > 1 && p}
-                  <div class="choices tx-scope">
-                    <button
-                      type="button"
-                      class={txScope === "all" ? "selected" : ""}
-                      onclick={() => (txScope = "all")}
-                    >
-                      All pages
-                    </button>
-                    <button
-                      type="button"
-                      class={txScope === "page" ? "selected" : ""}
-                      onclick={() => (txScope = "page")}
-                    >
-                      /{p.slug}
-                    </button>
-                  </div>
-                {/if}
-                <button
-                  class="icon"
-                  aria-label="Refresh transactions"
-                  disabled={refreshing}
-                  onclick={refresh}
-                >
-                  <RefreshCw class={refreshing ? "animate-spin" : ""} />
-                </button>
-              </div>
-            </div>
-            <p class="muted mt-2">Confirmed payments only</p>
-            {#each filteredTransactions as tx (tx.id)}
-              <article class="transfer reveal">
-                <img
-                  width="36"
-                  src={"/" + tx.coin + ".svg"}
-                  alt=""
-                  class="rounded-full"
-                />
-                <div class="min-w-0">
-                  <strong>
-                    {tx.amount}
-                    {tx.coin === "LN" ? "BTC" : tx.coin}
-                  </strong>
-                  <div class="meta">
-                    {#if pagesList.length > 1 || (p && tx.slug !== p.slug)}
-                      <span class="tx-slug">/{tx.slug}</span>
-                    {/if}
-                    {networkLabel(tx.coin, tx.network)}
-                    {#if tx.explorerUrl}
-                      <a
-                        href={tx.explorerUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label="View transaction in explorer"
-                        title={tx.txHash}
-                      >
-                        {tx.txHash.slice(0, 6)}…{tx.txHash.slice(
-                          -4,
-                        )}<ExternalLink />
-                      </a>
-                    {/if}
-                  </div>
-                </div>
-                <div class="text-right">
-                  <strong class="total">
-                    <Check />{fiats[tx.fiat || "USD"].symbol}{tx.usd}
-                  </strong>
-                  <time
-                    class="meta"
-                    title={new Date(tx.confirmedAt).toISOString()}
-                  >
-                    {new Date(tx.confirmedAt).toLocaleString("en-GB", {
-                      month: "short",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      timeZone: "UTC",
-                    })} UTC
-                  </time>
-                </div>
-                {#if tx.message}<p class="whitespace-pre-wrap">
-                    {tx.message}
-                  </p>{/if}
-              </article>
-            {:else}<div class="text-center py-20">
-                <ArrowLeftRight class="mx-auto mb-4" />
-                <h3>No confirmed transactions yet</h3>
-              </div>{/each}
-          </div>
-        {:else if tab === "Account"}
-          <div class="sheet grid gap-6">
-            <h2>Account</h2>
-            <div class="row">
-              <div>
-                <h3>Passkeys</h3>
-                <p class="muted">Use your device to log in as {data.user}.</p>
-              </div>
-              <button class="soft" disabled={busy} onclick={passkey}>
-                <Fingerprint />Add passkey
-              </button>
-            </div>
-            {#if p}<div class="row">
-                <div>
-                  <h3>Release /{p.slug}</h3>
-                  <p class="muted">
-                    Remove this page and make the link available again.
-                  </p>
-                </div>
-                <button
-                  class="soft text-red-700!"
-                  onclick={() => dialog.showModal()}
-                >
-                  <Link2Off />Release link
-                </button>
-              </div>{/if}
-            <button class="btn justify-self-start" onclick={logout}>
-              <LogOut />Log out
+    <div class="summary">
+      <div>
+        <div class="flex items-center gap-3">
+          <h1>/{p.slug}</h1>
+          {#if expires}<span class="status">
+              <Clock3 />{[
+                Math.floor(time / 3600),
+                Math.floor(time / 60) % 60,
+                time % 60,
+              ]
+                .map((n) => String(n).padStart(2, "0"))
+                .join(":")}
+            </span>
+          {:else if expires === 0}<span class="status">Unpublished</span>
+          {:else}<span class="status live">Published</span>{/if}
+        </div>
+        {#if expires}<p class="muted mt-2">
+            Publish before the timer ends to keep your link.
+          </p>
+        {:else if expires === 0}<p class="muted mt-2">
+            Your link and Lightning address are reserved while this page is
+            offline.
+          </p>
+        {:else}<div class="flex items-center gap-3 mt-1 muted">
+            <a
+              class="flex items-center gap-2"
+              href={"/" + p.slug}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {page.data.host}/{p.slug}<ExternalLink />
+            </a><button aria-label="Copy link" onclick={copy}>
+              <Copy />
             </button>
           </div>
-        {:else if p}
-          <div class="workspace">
-            <fieldset
-              disabled={busy}
-              class="sheet min-w-0 grid gap-6 content-start"
-            >
-              {#if tab === "Profile"}
-                <h2>Profile</h2>
-                <label class="field">
-                  Display name<input maxlength="32" bind:value={p.name} />
-                </label>
-                <label class="field">
-                  Bio<textarea
-                    rows="3"
-                    maxlength="120"
-                    placeholder="A little about you"
-                    bind:value={p.bio}></textarea>
-                </label>
-                <div class="preferences">
+          {#if p.wallets.LN}<p class="muted">
+              Unpublishing also disables this page’s Lightning address for saved
+              contacts.
+            </p>{/if}
+        {/if}
+      </div>
+      <div class="flex items-center gap-3">
+        {#if unfinishedLink}<span class="save-state">
+            Link incomplete
+          </span>{:else if saveState !== "idle"}
+          <span
+            class={["save-state", saveState]}
+            role="status"
+            aria-live="polite"
+          >
+            {#if saveState === "saving"}<LoaderCircle
+                class="animate-spin"
+              />Saving…{:else if saveState === "saved"}<Check />Saved{:else}Not
+              saved{/if}
+          </span>
+        {/if}
+        {#if expires != null}
+          <button class="btn" disabled={busy} onclick={() => save("publish")}>
+            Publish page<ArrowUpRight />
+          </button>
+        {:else}
+          <button
+            class="soft"
+            disabled={busy}
+            onclick={() => save("unpublish")}
+          >
+            Unpublish
+          </button>
+        {/if}
+      </div>
+    </div>
+    <nav aria-label="Payment page">
+      {#each tabs as [name, Icon]}<button
+          class={tab === name ? "selected" : ""}
+          aria-pressed={tab === name}
+          onclick={() => {
+            if (name === "Transactions") openTransactions();
+            else tab = name;
+            error = "";
+          }}
+        >
+          <Icon />{name}
+        </button>{/each}
+    </nav>
+  {:else}
+    <div class="mx-auto max-w-xl text-center py-16">
+      <img src="/bnuy.webp" class="size-32 mx-auto" alt="" {@attach hop()} />
+      <h1 class="my-6">Choose your link</h1>
+      {#if page.url.searchParams.has("lost")}<p class="mb-5">
+          Your account is ready. That link was just claimed.
+        </p>{/if}
+      <Claim user />
+      <div class="mt-14 flex gap-2 justify-center">
+        <button class="soft" onclick={openTransactions}> Transactions </button>
+      </div>
+    </div>
+  {/if}
+  {#if error}<p class="error my-4" role="alert">{error}</p>{/if}
+  {#key tab}
+    <div class="reveal">
+      {#if tab === "Transactions"}
+        <div class="sheet">
+          <div class="flex items-center justify-between gap-3 flex-wrap">
+            <h2>Transactions</h2>
+            <div class="flex items-center gap-2">
+              {#if pagesList.length > 1 && p}
+                <div class="choices tx-scope">
                   <button
-                    class="disclosure"
-                    aria-expanded={preferences}
-                    onclick={() => (preferences = !preferences)}
+                    type="button"
+                    class={txScope === "all" ? "selected" : ""}
+                    onclick={() => (txScope = "all")}
                   >
-                    Payment options<span>{p.fiat} <ChevronDown /></span>
+                    All pages
                   </button>
-                  <div class="fold" inert={!preferences}>
-                    <div>
-                      <div class="grid gap-4 pb-5 pt-1">
-                        <div>
-                          <h4>Currency</h4>
-                          <div class="choices">
-                            {#each Object.keys(fiats) as code}
-                              <button
-                                type="button"
-                                class={(p.fiat || "USD") === code
-                                  ? "selected"
-                                  : ""}
-                                onclick={() => {
-                                  if (p) p.fiat = code as Fiat;
-                                }}
-                              >
-                                {fiats[code as Fiat].symbol}
-                                {code}
-                              </button>
-                            {/each}
-                          </div>
+                  <button
+                    type="button"
+                    class={txScope === "page" ? "selected" : ""}
+                    onclick={() => (txScope = "page")}
+                  >
+                    /{p.slug}
+                  </button>
+                </div>
+              {/if}
+              <button
+                class="icon"
+                aria-label="Refresh transactions"
+                disabled={refreshing}
+                onclick={refresh}
+              >
+                <RefreshCw class={refreshing ? "animate-spin" : ""} />
+              </button>
+            </div>
+          </div>
+          <p class="muted mt-2">
+            Check receipt in your wallet before delivering goods. Fiat values
+            are estimates.
+          </p>
+          {#each data.review.filter((r) => txScope === "all" || !p || r.slug === p.slug) as item}
+            <div class="row">
+              <div>
+                <strong>Needs review · /{item.slug}</strong>
+                <p class="muted">
+                  Requested {item.amount}
+                  {item.coin === "LN" ? "BTC" : item.coin} on {networkLabel(
+                    item.coin,
+                    item.network,
+                  )} · {new Date(item.created).toISOString()}
+                </p>
+                <p>Check your wallet. This checkout hasn’t been credited.</p>
+              </div>
+              <button
+                class="soft"
+                disabled={busy}
+                onclick={() => dismissReview(item.id)}>Dismiss</button
+              >
+            </div>
+          {/each}
+          {#each filteredTransactions as tx (tx.id)}
+            <article class="transfer reveal">
+              <img
+                width="36"
+                src={"/" + tx.coin + ".svg"}
+                alt=""
+                class="rounded-full"
+              />
+              <div class="min-w-0">
+                <strong>
+                  {tx.amount}
+                  {tx.coin === "LN"
+                    ? "BTC"
+                    : (tokenInfo(tx.coin, tx.network)?.name ?? tx.coin)}
+                </strong>
+                <div class="meta">
+                  {#if pagesList.length > 1 || (p && tx.slug !== p.slug)}
+                    <span class="tx-slug">/{tx.slug}</span>
+                  {/if}
+                  {networkLabel(tx.coin, tx.network)}
+                  {#if tx.explorerUrl}
+                    <a
+                      href={tx.explorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label="View transaction in explorer"
+                      title={tx.txHash}
+                    >
+                      {tx.txHash.slice(0, 6)}…{tx.txHash.slice(-4)}<ExternalLink
+                      />
+                    </a>
+                  {/if}
+                </div>
+              </div>
+              <div class="text-right">
+                <strong
+                  class="total"
+                  title={tx.quotedAt
+                    ? "Exchange rate at " + new Date(tx.quotedAt).toISOString()
+                    : "Original quote"}
+                >
+                  <Check />≈ {fiats[tx.fiat || "USD"].symbol}{tx.usd}
+                </strong>
+                <time
+                  class="meta"
+                  title={new Date(tx.confirmedAt).toISOString()}
+                >
+                  {new Date(tx.confirmedAt).toLocaleString("en-GB", {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    timeZone: "UTC",
+                  })} UTC
+                </time>
+              </div>
+              {#if tx.message}<p class="whitespace-pre-wrap">
+                  {tx.message}
+                </p>{/if}
+            </article>
+          {:else}<div class="text-center py-20">
+              <ArrowLeftRight class="mx-auto mb-4" />
+              <h3>No confirmed transactions yet</h3>
+            </div>{/each}
+        </div>
+      {:else if p}
+        <div class="workspace">
+          <fieldset
+            disabled={busy}
+            class="sheet min-w-0 grid gap-6 content-start"
+          >
+            {#if tab === "Profile"}
+              <h2>Profile</h2>
+              <label class="field">
+                Display name<input maxlength="32" bind:value={p.name} />
+              </label>
+              <label class="field">
+                Bio<textarea
+                  rows="3"
+                  maxlength="120"
+                  placeholder="A little about you"
+                  bind:value={p.bio}></textarea>
+              </label>
+              <div class="preferences">
+                <button
+                  class="disclosure"
+                  aria-expanded={preferences}
+                  onclick={() => (preferences = !preferences)}
+                >
+                  Payment options<span>{p.fiat} <ChevronDown /></span>
+                </button>
+                <div class="fold" inert={!preferences}>
+                  <div>
+                    <div class="grid gap-4 pb-5 pt-1">
+                      <div>
+                        <h4>Currency</h4>
+                        <div class="choices">
+                          {#each Object.keys(fiats) as code}
+                            <button
+                              type="button"
+                              class={(p.fiat || "USD") === code
+                                ? "selected"
+                                : ""}
+                              onclick={() => {
+                                if (p) p.fiat = code as Fiat;
+                              }}
+                            >
+                              {fiats[code as Fiat].symbol}
+                              {code}
+                            </button>
+                          {/each}
                         </div>
-                        <div>
-                          <h4>
-                            Preset amounts ({fiats[p.fiat || "USD"].symbol})
-                          </h4>
-                          <div class="grid grid-cols-4 gap-2">
-                            {#each [0, 1, 2, 3] as idx}
-                              <input
-                                class="box text-center px-1!"
-                                aria-label={`Preset ${idx + 1}`}
-                                inputmode="decimal"
-                                maxlength="8"
-                                value={p.presets?.[idx] ?? defaultPresets[idx]}
-                                oninput={(e) => {
-                                  if (!p) return;
-                                  const next = p.presets
-                                    ? [...p.presets]
-                                    : [...defaultPresets];
-                                  next[idx] = e.currentTarget.value.replace(
-                                    ",",
-                                    ".",
-                                  );
-                                  p.presets = next;
-                                }}
-                              />
-                            {/each}
-                          </div>
+                      </div>
+                      <div>
+                        <h4>
+                          Preset amounts ({fiats[p.fiat || "USD"].symbol})
+                        </h4>
+                        <div class="grid grid-cols-4 gap-2">
+                          {#each [0, 1, 2, 3] as idx}
+                            <input
+                              class="box text-center px-1!"
+                              aria-label={`Preset ${idx + 1}`}
+                              inputmode="decimal"
+                              maxlength="8"
+                              value={p.presets?.[idx] ?? defaultPresets[idx]}
+                              oninput={(e) => {
+                                if (!p) return;
+                                const next = p.presets
+                                  ? [...p.presets]
+                                  : [...defaultPresets];
+                                next[idx] = e.currentTarget.value.replace(
+                                  ",",
+                                  ".",
+                                );
+                                p.presets = next;
+                              }}
+                            />
+                          {/each}
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
-                <div>
-                  <div class="flex items-center justify-between mb-3">
-                    <h4 class="mb-0!">Social links</h4>
-                    <span class="muted text-sm">
-                      {p.links?.length || 0} / 6
-                    </span>
-                  </div>
-                  {#if (p.links?.length || 0) < 6}
-                    <div class="social-presets">
-                      {#each socialPresets as preset}
-                        <button
-                          type="button"
-                          class="social-preset"
-                          onclick={() => addLink(preset.label)}
-                        >
-                          <SocialIcon kind={preset.id} size={14} /><span
-                            class={{ "sr-only": preset.id === "x" }}
-                          >
-                            {preset.label}
-                          </span>
-                        </button>
-                      {/each}
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <h4 class="mb-0!">Social links</h4>
+                  <span class="muted text-sm">
+                    {p.links?.length || 0} / 6
+                  </span>
+                </div>
+                {#if (p.links?.length || 0) < 6}
+                  <div class="social-presets">
+                    {#each socialPresets as preset}
                       <button
                         type="button"
                         class="social-preset"
-                        onclick={() => addLink()}
+                        onclick={() => addLink(preset.label)}
                       >
-                        <Plus />Custom link
+                        <SocialIcon kind={preset.id} size={14} /><span
+                          class={{ "sr-only": preset.id === "x" }}
+                        >
+                          {preset.label}
+                        </span>
+                      </button>
+                    {/each}
+                    <button
+                      type="button"
+                      class="social-preset"
+                      onclick={() => addLink()}
+                    >
+                      <Plus />Custom link
+                    </button>
+                  </div>
+                {/if}
+                {#if unfinishedLink}
+                  <p class="muted text-sm mb-2">
+                    Enter a label and an https:// URL to save your changes.
+                  </p>
+                {/if}
+                <div class="grid gap-2">
+                  {#each p.links || [] as item, idx}
+                    <div class="link-row reveal">
+                      <span class="link-badge" aria-hidden="true">
+                        {#if detectSocialIcon(item)}<SocialIcon
+                            kind={detectSocialIcon(item)!}
+                            size={16}
+                          />{:else}<Link2 />{/if}
+                      </span>
+                      <label>
+                        Label
+                        <input
+                          id={`link-${idx}-label`}
+                          aria-label={`Link ${idx + 1} label`}
+                          placeholder="Link name"
+                          maxlength="24"
+                          bind:value={item.label}
+                        />
+                      </label>
+                      <label>
+                        URL
+                        <input
+                          id={`link-${idx}-url`}
+                          aria-label={`Link ${idx + 1} URL`}
+                          placeholder={socialPresets.find(
+                            (choice) => choice.label === item.label,
+                          )?.placeholder ?? "https://example.com"}
+                          inputmode="url"
+                          autocapitalize="off"
+                          spellcheck="false"
+                          maxlength="200"
+                          bind:value={item.url}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        class="remove"
+                        aria-label="Remove link"
+                        onclick={() => removeLink(idx)}
+                      >
+                        <X />
                       </button>
                     </div>
-                  {/if}
-                  {#if unfinishedLink}
-                    <p class="muted text-sm mb-2">
-                      Enter a label and an https:// URL to save your changes.
-                    </p>
-                  {/if}
-                  <div class="grid gap-2">
-                    {#each p.links || [] as item, idx}
-                      <div class="link-row reveal">
-                        <span class="link-badge" aria-hidden="true">
-                          {#if detectSocialIcon(item)}<SocialIcon
-                              kind={detectSocialIcon(item)!}
-                              size={16}
-                            />{:else}<Link2 />{/if}
-                        </span>
-                        <label>
-                          Label
-                          <input
-                            id={`link-${idx}-label`}
-                            aria-label={`Link ${idx + 1} label`}
-                            placeholder="Link name"
-                            maxlength="24"
-                            bind:value={item.label}
-                          />
-                        </label>
-                        <label>
-                          URL
-                          <input
-                            id={`link-${idx}-url`}
-                            aria-label={`Link ${idx + 1} URL`}
-                            placeholder={socialPresets.find(
-                              (choice) => choice.label === item.label,
-                            )?.placeholder ?? "https://example.com"}
-                            inputmode="url"
-                            autocapitalize="off"
-                            spellcheck="false"
-                            maxlength="200"
-                            bind:value={item.url}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          class="remove"
-                          aria-label="Remove link"
-                          onclick={() => removeLink(idx)}
-                        >
-                          <X />
-                        </button>
-                      </div>
-                    {/each}
-                  </div>
+                  {/each}
                 </div>
-                <button
-                  class="soft justify-self-start"
-                  onclick={() => (tab = "Wallets")}
-                >
+              </div>
+              <div class="page-actions">
+                <button class="soft" onclick={() => (tab = "Wallets")}>
                   <Wallet />Manage wallets
                 </button>
-              {:else if tab === "Design"}
-                <h2>Design</h2>
-                <div>
-                  <div class="design-heading">
-                    <h4>Theme</h4>
-                    <div class="inline-choice">
-                      Background
-                      <ChoiceMenu
-                        label="Background intensity"
-                        options={intensities}
-                        value={p.intensity ?? "Normal"}
-                        onchange={(value) => {
-                          if (p) p.intensity = value;
-                        }}
-                      />
-                    </div>
+                <button class="release" onclick={() => dialog.showModal()}>
+                  <Link2Off />Release link
+                </button>
+              </div>
+            {:else if tab === "Design"}
+              <h2>Design</h2>
+              <div>
+                <div class="design-heading">
+                  <h4>Theme</h4>
+                  <div class="inline-choice">
+                    Background
+                    <ChoiceMenu
+                      label="Background intensity"
+                      options={intensities}
+                      value={p.intensity ?? "Normal"}
+                      onchange={(value) => {
+                        if (p) p.intensity = value;
+                      }}
+                    />
                   </div>
-                  <div class="swatches">
-                    {#each Object.entries(themes) as [name, t]}<button
-                        onclick={() => {
-                          if (p) p.theme = name as Profile["theme"];
-                        }}
-                        aria-pressed={p.theme === name}
+                </div>
+                <div class="swatches">
+                  {#each Object.entries(themes) as [name, t]}<button
+                      onclick={() => {
+                        if (p) p.theme = name as Profile["theme"];
+                      }}
+                      aria-pressed={p.theme === name}
+                    >
+                      <span
+                        style:background={`${t[0]} url("${t[3]}") center bottom/cover no-repeat`}
+                        style:color={t[1]}
                       >
-                        <span
-                          style:background={`${t[0]} url("${t[3]}") center bottom/cover no-repeat`}
-                          style:color={t[1]}
-                        >
-                          {#if p.theme === name}<Check />{/if}
-                        </span>{name}
+                        {#if p.theme === name}<Check />{/if}
+                      </span>{name}
+                    </button>{/each}
+                </div>
+              </div>
+              {#each [["Layout", "layout", layouts], ["Typeface", "font", fonts], ["Corners", "shape", shapes]] as const as [label, key, values] (label)}
+                <div>
+                  <h4>{label}</h4>
+                  <div class="choices">
+                    {#each values as value}<button
+                        class={p[key] === value ? "selected" : ""}
+                        onclick={() => {
+                          if (p) p[key] = value;
+                        }}
+                      >
+                        {value}
                       </button>{/each}
                   </div>
                 </div>
-                {#each [["Layout", "layout", layouts], ["Typeface", "font", fonts], ["Corners", "shape", shapes]] as const as [label, key, values] (label)}
-                  <div>
-                    <h4>{label}</h4>
-                    <div class="choices">
-                      {#each values as value}<button
-                          class={p[key] === value ? "selected" : ""}
-                          onclick={() => {
-                            if (p) p[key] = value;
-                          }}
-                        >
-                          {value}
-                        </button>{/each}
-                    </div>
+              {/each}
+              <div>
+                <div class="design-heading">
+                  <h4>Bunny</h4>
+                  {#if p.bunny}
+                    <ChoiceMenu
+                      label="Bunny size"
+                      options={bunnySizes}
+                      value={p.bunnySize ?? "Medium"}
+                      onchange={(value) => {
+                        if (p) p.bunnySize = value;
+                      }}
+                    />
+                    <ChoiceMenu
+                      label="Bunny pose"
+                      options={bunnyPoses}
+                      value={p.bunnyPose ?? "Sitting"}
+                      onchange={(value) => {
+                        if (p) p.bunnyPose = value;
+                      }}
+                    />
+                  {/if}
+                </div>
+                <div class="choices" role="group" aria-label="Bunny">
+                  {#each bunnyOptions as option}
+                    <button
+                      type="button"
+                      class={option === bunnyChoice ? "selected" : ""}
+                      aria-pressed={option === bunnyChoice}
+                      onclick={() => {
+                        if (!p) return;
+                        p.bunny = option !== "Hidden";
+                        if (option === "Left" || option === "Right")
+                          p.bunnySide = option;
+                      }}
+                    >
+                      {option}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="badge-switch"
+                role="switch"
+                aria-checked={p.showRecommended !== false}
+                aria-label="Show Recommended badge"
+                onclick={() => {
+                  if (p) p.showRecommended = p.showRecommended === false;
+                }}
+              >
+                <span>
+                  Show Recommended badge<small>
+                    Next to Lightning on your payment page
+                  </small>
+                </span>
+                <span class="track" aria-hidden="true"></span>
+              </button>
+            {:else}
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <h2>Wallets</h2>
+                  {#if unfinishedLink}<span class="save-state">
+                      Link incomplete
+                    </span>{:else if saveState !== "idle"}
+                    <span
+                      class={["save-state", saveState]}
+                      role="status"
+                      aria-live="polite"
+                    >
+                      {#if saveState === "saving"}<LoaderCircle
+                          class="animate-spin"
+                        />Saving…{:else if saveState === "saved"}<Check
+                        />Saved{:else}Not saved{/if}
+                    </span>
+                  {/if}
+                </div>
+                <p class="muted mt-2">
+                  Choose an asset to manage its receiving addresses. Payments
+                  stay on the selected network.
+                </p>
+              </div>
+              <div>
+                <div class="wallet-heading">
+                  <span>Payment method</span><span>Typical fee</span>
+                </div>
+                {#each coins as c}
+                  <div class="wallet">
+                    <button
+                      class="wallet-toggle"
+                      data-coin={c}
+                      aria-expanded={openWallet === c}
+                      onclick={() => {
+                        openWallet = openWallet === c ? null : c;
+                      }}
+                    >
+                      <img
+                        src={"/" + c + ".svg"}
+                        width="30"
+                        class="rounded-full"
+                        alt=""
+                      />
+                      <span class="wallet-label">
+                        <span class="wallet-coin">
+                          {#if c === "LN"}<span>
+                              LN<span class="ln-name"> · Lightning</span>
+                            </span><Recommended />{:else}{c}{/if}
+                        </span>
+                        <small>{walletSubtitle(c, p)}</small>
+                      </span>
+                      <FeeMeter
+                        level={typicalFee(
+                          c,
+                          p.wallets[c] ? activeNetworks(p, c) : undefined,
+                        )}
+                      />
+                      {#if openWallet === c}<Minus
+                        />{:else if receiversFor(p, c).length}<ChevronDown
+                        />{:else}<Plus />{/if}
+                    </button>
+                    {#if openWallet === c}
+                      {#key p.slug}
+                        <AddressEditor
+                          coin={c}
+                          entries={receiversFor(p, c)}
+                          lastMethod={expires === null &&
+                            paymentMethods(p).length === 1}
+                          slug={p.slug}
+                          change={(entries) => changeAddresses(c, entries)}
+                          close={() => (openWallet = null)}
+                        />
+                      {/key}
+                    {/if}
                   </div>
                 {/each}
-                <div>
-                  <div class="design-heading">
-                    <h4>Bunny</h4>
-                    {#if p.bunny}
-                      <ChoiceMenu
-                        label="Bunny size"
-                        options={bunnySizes}
-                        value={p.bunnySize ?? "Medium"}
-                        onchange={(value) => {
-                          if (p) p.bunnySize = value;
-                        }}
-                      />
-                      <ChoiceMenu
-                        label="Bunny pose"
-                        options={bunnyPoses}
-                        value={p.bunnyPose ?? "Sitting"}
-                        onchange={(value) => {
-                          if (p) p.bunnyPose = value;
-                        }}
-                      />
-                    {/if}
-                  </div>
-                  <div class="choices" role="group" aria-label="Bunny">
-                    {#each bunnyOptions as option}
-                      <button
-                        type="button"
-                        class={option === bunnyChoice ? "selected" : ""}
-                        aria-pressed={option === bunnyChoice}
-                        onclick={() => {
-                          if (!p) return;
-                          p.bunny = option !== "Hidden";
-                          if (option === "Left" || option === "Right")
-                            p.bunnySide = option;
-                        }}
-                      >
-                        {option}
-                      </button>
-                    {/each}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="badge-switch"
-                  role="switch"
-                  aria-checked={p.showRecommended !== false}
-                  aria-label="Show Recommended badge"
-                  onclick={() => {
-                    if (p) p.showRecommended = p.showRecommended === false;
-                  }}
-                >
-                  <span>
-                    Show Recommended badge<small>
-                      Next to Lightning on your payment page
-                    </small>
-                  </span>
-                  <span class="track" aria-hidden="true"></span>
-                </button>
-              {:else}
-                <div>
-                  <div class="flex items-center justify-between gap-2">
-                    <h2>Wallets</h2>
-                    {#if unfinishedLink}<span class="save-state">
-                        Link incomplete
-                      </span>{:else if saveState !== "idle"}
-                      <span
-                        class={["save-state", saveState]}
-                        role="status"
-                        aria-live="polite"
-                      >
-                        {#if saveState === "saving"}<LoaderCircle
-                            class="animate-spin"
-                          />Saving…{:else if saveState === "saved"}<Check
-                          />Saved{:else}Not saved{/if}
-                      </span>
-                    {/if}
-                  </div>
-                  <p class="muted mt-2">
-                    Choose an asset to manage its receiving addresses. Payments
-                    stay on the selected network.
-                  </p>
-                </div>
-                <div>
-                  <div class="wallet-heading">
-                    <span>Payment method</span><span>Typical fee</span>
-                  </div>
-                  {#each coins as c}
-                    <div class="wallet">
-                      <button
-                        class="wallet-toggle"
-                        data-coin={c}
-                        aria-expanded={openWallet === c}
-                        onclick={() => {
-                          openWallet = openWallet === c ? null : c;
-                        }}
-                      >
-                        <img
-                          src={"/" + c + ".svg"}
-                          width="30"
-                          class="rounded-full"
-                          alt=""
-                        />
-                        <span class="wallet-label">
-                          <span class="wallet-coin">
-                            {#if c === "LN"}<span>
-                                LN<span class="ln-name"> · Lightning</span>
-                              </span><Recommended />{:else}{c}{/if}
-                          </span>
-                          <small>{walletSubtitle(c, p)}</small>
-                        </span>
-                        <FeeMeter
-                          level={typicalFee(
-                            c,
-                            p.wallets[c] ? activeNetworks(p, c) : undefined,
-                          )}
-                        />
-                        {#if openWallet === c}<Minus
-                          />{:else if receiversFor(p, c).length}<ChevronDown
-                          />{:else}<Plus />{/if}
-                      </button>
-                      {#if openWallet === c}
-                        {#key p.slug}
-                          <AddressEditor
-                            coin={c}
-                            entries={receiversFor(p, c)}
-                            lastMethod={!expires &&
-                              paymentMethods(p).length === 1}
-                            slug={p.slug}
-                            change={(entries) => changeAddresses(c, entries)}
-                            close={() => (openWallet = null)}
-                          />
-                        {/key}
-                      {/if}
-                    </div>
-                  {/each}
-                  <p class="fee-note">
-                    Fee levels are estimates. Senders can check the final fee in
-                    their wallet.
-                  </p>
-                </div>
-              {/if}
-            </fieldset>
-            <div class="preview"><Payment {p} preview /></div>
-          </div>
-        {/if}
-      </div>
-    {/key}
-  </main>
-  {#if notice}<div class="toast btn reveal" role="status">
-      <Check />{notice}
-    </div>{/if}
-</div>
+                <p class="fee-note">
+                  Fee levels are estimates. Senders can check the final fee in
+                  their wallet.
+                </p>
+              </div>
+            {/if}
+          </fieldset>
+          <div class="preview"><Payment {p} preview /></div>
+        </div>
+      {/if}
+    </div>
+  {/key}
+</main>
+{#if notice}<div class="toast btn reveal" role="status">
+    <Check />{notice}
+  </div>{/if}
 <dialog class="sheet" bind:this={dialog}>
   <h2>Release /{p?.slug}?</h2>
   <p class="muted my-5">
-    Your page and its settings will be deleted. Anyone can claim this link
-    immediately.
+    Your page and its settings will be deleted. {expires
+      ? "Anyone can claim this draft link afterward."
+      : "This link and its Lightning address can never be claimed again. Unpublish instead to keep them."}
   </p>
   <div class="flex gap-3">
     <button class="soft" onclick={() => dialog.close()}>Cancel</button><button
@@ -1059,11 +1075,6 @@
 {/if}
 
 <style>
-  .dash {
-    min-height: 100svh;
-    background: linear-gradient(180deg, #eff5fe, #f7f8fa 46%);
-    overflow-wrap: anywhere;
-  }
   main {
     width: min(1120px, 92%);
     margin: 30px auto 0;
@@ -1092,14 +1103,22 @@
     color: #106347;
     background: #d7f4e7;
   }
-  .admin-badge {
-    font-size: 12px;
-    font-weight: 560;
-    padding: 3px 9px;
-    border-radius: 99px;
-    background: #e6eefc;
-    color: #254b86;
-    letter-spacing: 0;
+  .page-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .release {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    color: #a8243a;
+    font-weight: 520;
+    font-size: 14px;
+    padding: 0 6px;
   }
   .page-bar {
     display: flex;
@@ -1652,7 +1671,7 @@
     nav {
       margin: 18px 0 12px;
       display: grid;
-      grid-template-columns: 1fr 1fr 1fr 1.45fr 1fr;
+      grid-template-columns: 1fr 1fr 1fr 1.4fr;
       gap: 2px;
     }
     nav button {
@@ -1660,7 +1679,7 @@
       gap: 5px;
       border-radius: 15px;
       flex: 1;
-      font-size: clamp(10px, 2.85vw, 12px);
+      font-size: clamp(11px, 3.2vw, 13px);
       padding: 6px 0;
       min-width: 0;
     }

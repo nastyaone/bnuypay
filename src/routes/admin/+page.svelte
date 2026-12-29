@@ -77,7 +77,7 @@
 </svelte:head>
 <div class="admin">
   <header class="top">
-    <Brand /><a href="/dashboard" class="btn"><ArrowLeft />Dashboard</a>
+    <Brand /><a href="/dashboard" class="btn"><ArrowLeft />My pages</a>
   </header>
   <main class="reveal">
     <div class="overview">
@@ -92,6 +92,10 @@
       </dl>
       <img alt="" src="/bunny-sitting.webp" />
     </div>
+    <p class="muted">
+      Payment checks due {data.queue.due} · Retries {data.queue.retries} · Longest
+      wait {data.queue.seconds}s
+    </p>
     <section class="sheet" aria-label="Users and pages">
       <div class="tools">
         <nav aria-label="Account status">
@@ -159,11 +163,13 @@
                   </a>
                 {:else}<span>/{site.slug}</span>{/if}
                 <span class={["state", { live }]}>
-                  {site.expires !== null
-                    ? "Draft"
-                    : live
-                      ? "Published"
-                      : "Hidden"}
+                  {site.expires === 0
+                    ? "Unpublished"
+                    : site.expires !== null
+                      ? "Draft"
+                      : live
+                        ? "Published"
+                        : "Hidden"}
                 </span>
                 <button
                   class="remove"
@@ -240,8 +246,10 @@
     </h2>
     <p class="muted my-5">
       {#if pending.site}This permanently deletes {pending.account.name}’s page
-        and its settings. Anyone can claim the link afterward. This can’t be
-        undone.
+        and its settings. {pending.site.expires
+          ? "The draft link will become available."
+          : "The link and Lightning address will be retired forever."} This can’t
+        be undone.
       {:else if pending.action === "restore"}They can sign in again. Their
         previously published pages will go live immediately.
       {:else}They’ll be signed out on every device and blocked from signing in.

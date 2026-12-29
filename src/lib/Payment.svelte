@@ -10,6 +10,7 @@
     activeNetworks,
     receiverAddress,
     networkLabel,
+    tokenInfo,
     networkFee,
     detectSocialIcon,
     post,
@@ -192,8 +193,12 @@
   function receive(updated: PaymentIntent) {
     if (updated.id !== intent?.id || intent.status === "confirmed") return;
     const confirmed = updated.status === "confirmed";
-    intent = updated;
-    if (confirmed || updated.status === "detected") {
+    intent = { ...updated, access: intent.access };
+    if (
+      confirmed ||
+      updated.status === "detected" ||
+      updated.status === "review"
+    ) {
       step = "receipt";
       error = "";
       txKey = "";
@@ -219,10 +224,17 @@
       if (!detected && Date.now() >= expires) return;
       inFlight = true;
       try {
-        const r = await fetch(
-          "/api/intent?id=" + encodeURIComponent(session!.id),
-          { cache: "no-store", signal: controller.signal },
-        );
+        const r = await fetch("/api/intent-status", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: session!.id, access: session!.access }),
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (r.status === 403) {
+          error = "Tracking expired. Check your wallet for the final status.";
+          return;
+        }
         if (!r.ok) throw Error();
         const updated: PaymentIntent = await r.json();
         if (!controller.signal.aborted) receive(updated);
@@ -281,7 +293,7 @@
       qr = await QRCode.toDataURL(qrData, { width: 520, margin: 4 });
       intent = created;
       now = Date.now();
-      expires = now + created.ttl;
+      expires = Math.min(created.expires, now + created.ttl);
       txHash = "";
       txKey = "";
       manualOpen = false;
@@ -349,6 +361,7 @@
     try {
       const updated: PaymentIntent = await post("intent-proof", {
         id: intent.id,
+        access: intent.access,
         txHash,
         txKey: intent.coin === "XMR" ? txKey : undefined,
       });
@@ -356,9 +369,11 @@
     } catch (e) {
       error = (e as Error).message;
     } finally {
+      txKey = "";
       verifying = false;
     }
   }
+  const token = $derived(tokenInfo(coin, intent?.network ?? null));
 </script>
 
 <div
@@ -537,7 +552,11 @@
                       height="32"
                       alt=""
                     />
-                    <strong>{evmNetworks[net].name}</strong>
+                    <strong
+                      >{evmNetworks[net].name}{coin === "USDT"
+                        ? " · " + tokenInfo(coin, net)?.name
+                        : ""}</strong
+                    >
                     <FeeMeter level={networkFee(net)} />
                     <ChevronRight />
                   </button>
@@ -596,6 +615,10 @@
                       maxlength="280"
                       placeholder={"Leave a note for " + p.name}></textarea>
                   </label>
+                  <p class="hint">
+                    This site stores your note for the recipient. Leave out
+                    sensitive details.
+                  </p>
                   {#if !message}<button
                       type="button"
                       class="dismiss"
@@ -637,7 +660,9 @@
                   </h2>
                   <p>
                     {coin === "XMR"
-                      ? "Find both values in your wallet’s transaction details. Never enter your seed phrase or spend key."
+                      ? intent.moneroProof
+                        ? "Generate a payment proof in your wallet with the exact message below. The verification service receives the proof, message, transaction ID and destination."
+                        : "This site checks the transaction key on its server without saving it. Never enter your seed phrase or spend key."
                       : "Paste the transaction ID from your wallet."}
                   </p>
                   <label class="field">
@@ -650,14 +675,22 @@
                       bind:value={txHash}
                     />
                   </label>
-                  {#if coin === "XMR"}<label class="field">
-                      Transaction key<input
+                  {#if coin === "XMR"}
+                    {#if intent.moneroProof}<code class="break-all"
+                        >{intent.id}</code
+                      >{/if}
+                    <label class="field">
+                      {intent.moneroProof
+                        ? "Payment proof"
+                        : "Transaction key"}<input
                         required
                         type="password"
-                        maxlength="64"
+                        maxlength={intent.moneroProof ? 8050 : 64}
                         autocomplete="off"
                         spellcheck="false"
-                        placeholder="tx_key"
+                        placeholder={intent.moneroProof
+                          ? "OutProof…"
+                          : "tx_key"}
                         bind:value={txKey}
                       />
                     </label>{/if}
@@ -694,10 +727,28 @@
                   />
                   {#if intent.network}
                     <p class="hint mb-3">
-                      Send {coin} only on {networkLabel(coin, intent.network)}.
+                      Send {token?.name ?? coin} only on {networkLabel(
+                        coin,
+                        intent.network,
+                      )}.
+                      {#if token}<a
+                          class="underline"
+                          href={token.url}
+                          title={token.contract}
+                          target="_blank"
+                          rel="noreferrer"
+                          >Contract {token.contract.slice(
+                            0,
+                            6,
+                          )}…{token.contract.slice(-4)} ↗</a
+                        >{/if}
                     </p>
                   {/if}
                   {#if coin === "LN" && lightningHandle}
+                    <p class="hint">
+                      Only the invoice tracks this payment. The Lightning
+                      address starts a separate payment.
+                    </p>
                     <div class="destination-stack">
                       <div class="destination-row">
                         <button
@@ -780,6 +831,14 @@
                       {:else}Enter the exact USTC amount manually.{/if}
                     </div>
                   {/if}
+                  {#if intent.delayed}<p class="hint" role="status">
+                      Verification is delayed. Check your wallet before sending
+                      again.
+                    </p>{/if}
+                  {#if coin === "SOL"}<p class="hint">
+                      Use the QR code or wallet link to include your payment
+                      reference.
+                    </p>{/if}
                   {#if coin !== "USTC"}<a class="action mt-4" href={link}>
                       Open in wallet <ArrowUpRight />
                     </a>{/if}
@@ -817,7 +876,8 @@
               {/if}
             {:else}
               <p class="my-5">
-                This session expired. Get a fresh rate to continue.
+                This session expired. If you already sent payment, check your
+                wallet before trying again.
               </p>
               <button
                 class="action"
@@ -857,19 +917,34 @@
                   <h2>
                     {intent.status === "confirmed"
                       ? "Payment successful"
-                      : "Confirming payment"}
+                      : intent.status === "review"
+                        ? "Verify with the recipient"
+                        : "Confirming payment"}
                   </h2>
-                  <p>{fiats[intent.fiat].symbol}{intent.usd} to {p.name}</p>
-                  <small>
-                    {#if coin === "LN"}
-                      {formatSats(intent.amount)} · {intent.amount} BTC
-                    {:else}
-                      {intent.amount} {coin}
-                    {/if}
-                  </small>
+                  {#if intent.status === "review"}<p class="hint">
+                      We couldn’t verify this checkout. Check your wallet and
+                      contact {p.name} before sending again.
+                    </p>{:else}
+                    <p
+                      title={intent.quotedAt
+                        ? new Date(intent.quotedAt).toISOString()
+                        : undefined}
+                    >
+                      ≈ {fiats[intent.fiat].symbol}{intent.usd} to {p.name}
+                    </p>
+                    <small>
+                      {#if coin === "LN"}
+                        {formatSats(intent.amount)} · {intent.amount} BTC
+                      {:else}
+                        {intent.amount}
+                        {tokenInfo(coin, intent.network)?.name ?? coin}
+                      {/if}
+                    </small>
+                  {/if}
                   {#if intent.status === "detected"}<p class="hint">
-                      The network is processing your payment. You can close this
-                      page.
+                      {intent.delayed
+                        ? "Verification is delayed. Check your wallet before sending again."
+                        : "The network is processing your payment. You can close this page."}
                     </p>{/if}
                 </div>
               {/key}

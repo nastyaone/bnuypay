@@ -248,7 +248,11 @@ export async function fetchMoneroTx(
   const txData = await providerJson(txRes);
   const info = await providerJson(infoRes);
   const entry = txData?.txs?.[0];
-  if (!entry || !entry.as_json) {
+  if (
+    !entry ||
+    !entry.as_json ||
+    (entry.tx_hash && entry.tx_hash.toLowerCase() !== txHash.toLowerCase())
+  ) {
     return null;
   }
   const parsed = JSON.parse(entry.as_json) as MoneroTxJson;
@@ -256,12 +260,10 @@ export async function fetchMoneroTx(
   const blockHeight = Number(entry.block_height || 0);
   const tipHeight = Number(info?.height || 0);
   const confirmations =
-    !inPool && blockHeight > 0 && tipHeight >= blockHeight
-      ? tipHeight - blockHeight + 1
+    !inPool && blockHeight > 0 && tipHeight > blockHeight
+      ? tipHeight - blockHeight
       : 0;
-  const timestamp = entry.block_timestamp
-    ? Number(entry.block_timestamp) * 1000
-    : Date.now();
+  const timestamp = inPool ? 0 : Number(entry.block_timestamp) * 1000;
   return {
     txJson: parsed,
     inPool,
@@ -269,4 +271,38 @@ export async function fetchMoneroTx(
     confirmations,
     timestamp,
   };
+}
+
+// Optional operator-managed verification service. Never forward a transaction key.
+export async function checkWalletProof(
+  url: string,
+  txid: string,
+  address: string,
+  message: string,
+  signature: string,
+  fetchFn: FetchLike = fetch,
+) {
+  if (!/^(In|Out)ProofV[12][1-9A-HJ-NP-Za-km-z]{30,8000}$/.test(signature))
+    return null;
+  const res = await fetchFn(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "check_tx_proof",
+      params: { txid, address, message, signature },
+    }),
+  });
+  if (!res.ok) throw Error("Wallet proof service unavailable");
+  const { result } = await providerJson(res);
+  if (
+    result?.good !== true ||
+    !Number.isSafeInteger(result.received) ||
+    result.received <= 0
+  )
+    return null;
+  return BigInt(result.received);
 }

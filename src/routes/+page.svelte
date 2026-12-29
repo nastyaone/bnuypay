@@ -23,7 +23,11 @@
       {#if data.signups || data.user}<button class="how" onclick={() => show()}
           >How it works</button
         >{/if}<a class="btn" href={data.user ? "/dashboard" : "/login"}>
-        {data.user ? "Dashboard" : "Log in"}<ArrowUpRight />
+        {data.user
+          ? data.isAdmin
+            ? "My pages"
+            : "My page"
+          : "Log in"}<ArrowUpRight />
       </a>
     </nav>
   </header>
@@ -89,9 +93,15 @@
         blockchains can reveal transaction history.
       </p>
       <p>
-        Bnuy Pay stores account details, session cookies, page settings and
-        messages. Cloudflare may process connection data for verification. Keep
-        personal details out of messages.
+        This site keeps account details, session cookies, page settings and
+        payment history. Confirmed payments include your note. Keep personal
+        details out of messages.
+      </p>
+      <p>
+        Network providers may see payment addresses and transaction IDs.
+        Lightning providers issue invoices. Monero verification sends your proof
+        or transaction key to this site for a one-time check. Cloudflare may
+        process connection data for verification.
       </p>
     </div>
   {:else}

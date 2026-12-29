@@ -27,5 +27,6 @@ export async function load({ request, url, depends }) {
     profile: selected ? selected.profile : null,
     expires: selected ? selected.expires : null,
     transactions: intents.listConfirmed(id),
+    review: intents.listReview(id),
   };
 }

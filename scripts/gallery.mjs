@@ -21,6 +21,7 @@ const sets = [
       "Wallets",
       "Transactions",
       "Account",
+      "MobileAccount",
       "Release",
       "Released",
       "Unavailable",

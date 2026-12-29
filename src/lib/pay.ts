@@ -73,6 +73,30 @@ export const evmNetworks = {
 export type EvmNetwork = keyof typeof evmNetworks;
 export const evmNetworkIds = Object.keys(evmNetworks) as EvmNetwork[];
 
+export function tokenInfo(coin: Coin, network: string | null) {
+  if (
+    !network ||
+    !Object.hasOwn(evmNetworks, network) ||
+    (coin !== "USDT" && coin !== "USDC")
+  )
+    return null;
+  const n = evmNetworks[network as EvmNetwork],
+    contract = n.contracts[coin];
+  const name =
+    coin === "USDC"
+      ? "USDC"
+      : network === "ethereum"
+        ? "USDT"
+        : network === "base" || network === "optimism"
+          ? "Bridged USDT"
+          : "USDT0";
+  return {
+    name,
+    contract,
+    url: new URL("/token/" + contract, n.explorer).href,
+  };
+}
+
 export function networkFee(network: EvmNetwork) {
   return network === "ethereum" ? "High" : "Low";
 }
@@ -414,7 +438,8 @@ export type Quote = {
   rateId: string;
   ttl: number;
 };
-export type IntentStatus = "waiting" | "detected" | "confirmed" | "expired";
+export type IntentStatus =
+  "review" | "waiting" | "detected" | "confirmed" | "expired";
 export type PaymentIntent = {
   id: string;
   coin: Coin;
@@ -426,7 +451,11 @@ export type PaymentIntent = {
   reference: string | null;
   invoice: string | null;
   canAutoVerify: boolean;
+  delayed: boolean;
   status: IntentStatus;
+  quotedAt: number | null;
+  moneroProof: boolean;
+  access?: string;
   txHash: string | null;
   confirmations: number;
   requiredConfirmations: number;

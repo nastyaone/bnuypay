@@ -1,12 +1,20 @@
 import { providerJson, readBytes } from "./limits";
+import { base58 } from "@scure/base";
 import { evmNetworks, type Coin, type EvmNetwork } from "../pay";
-import { fetchMoneroTx, verifyMoneroTxKey, type FetchLike } from "./monero";
+import {
+  checkWalletProof,
+  fetchMoneroTx,
+  verifyMoneroTxKey,
+  type FetchLike,
+} from "./monero";
 
 export type ChainMatch = {
   txHash: string;
   receivedUnits: bigint;
   confirmations: number;
   timestamp: number;
+  blockHeight?: number;
+  ambiguous?: boolean;
 };
 
 export type IntentTarget = {
@@ -17,15 +25,48 @@ export type IntentTarget = {
   created: number;
   startBlock: number | null;
   reference: string | null;
+  scannedThrough?: number | null;
+  scanned?: (height: number, more: boolean) => void;
 };
 
 const ERC20_TRANSFER_TOPIC =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
-// Allow 1% tolerance for wallet rounding while blocking spoofed dust payments
 export function meetsAmount(received: bigint, expected: bigint): boolean {
-  if (expected <= 0n || received <= 0n) return false;
-  return received * 100n >= expected * 99n;
+  return received > 0n && received === expected;
+}
+
+// Use chain evidence consistently for automatic checks, submitted proofs and rechecks.
+// A pending transaction can be observed before its block has a timestamp.
+export function currentTransfer(target: IntentTarget, match: ChainMatch) {
+  if (!Number.isSafeInteger(match.confirmations) || match.confirmations < 0)
+    return false;
+  const evm =
+    target.coin === "ETH" || target.coin === "USDT" || target.coin === "USDC";
+  if (evm && (!target.startBlock || !match.blockHeight)) return false;
+  if (
+    match.blockHeight &&
+    target.startBlock &&
+    match.blockHeight <= target.startBlock
+  )
+    return false;
+  if (!match.timestamp)
+    return (
+      match.timestamp === 0 &&
+      match.confirmations === 0 &&
+      !match.blockHeight &&
+      ["BTC", "LTC", "XMR"].includes(target.coin)
+    );
+  return (
+    Number.isSafeInteger(match.timestamp) &&
+    match.timestamp >= Math.floor(target.created / 1000) * 1000 &&
+    match.timestamp <= Date.now() + 30000
+  );
+}
+
+function unique(matches: ChainMatch[]) {
+  if (!matches.length) return null;
+  return matches.length === 1 ? matches[0] : { ...matches[0], ambiguous: true };
 }
 
 function padAddressTopic(address: string): string {
@@ -109,8 +150,21 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
 
   const tipCache = new Map<string, { value: number; at: number }>();
 
-  async function rpc(urls: string[], method: string, params: unknown[]) {
+  const verifiedChains = new Map<string, number>();
+  async function rpc(
+    source: string[] | EvmNetwork,
+    method: string,
+    params: unknown[],
+  ) {
+    const net = typeof source === "string" ? source : null;
+    const urls = typeof source === "string" ? evmRpcs[source] : source;
     return withFallback(urls, async (url) => {
+      if (net && (verifiedChains.get(net + ":" + url) ?? 0) <= Date.now()) {
+        const chain = await rpc([url], "eth_chainId", []);
+        if (Number(BigInt(chain)) !== evmNetworks[net].chainId)
+          throw Error("Unexpected RPC network");
+        verifiedChains.set(net + ":" + url, Date.now() + 60000);
+      }
       const res = await fetchFn(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -132,11 +186,22 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     return value;
   }
 
-  async function getEvmBlockNumber(net: EvmNetwork): Promise<number> {
-    return cachedTip(`EVM:${net}`, async () => {
-      const hex = (await rpc(evmRpcs[net], "eth_blockNumber", [])) as string;
-      return Number(BigInt(hex));
-    });
+  async function getEvmBlockNumber(
+    net: EvmNetwork,
+    fresh = false,
+  ): Promise<number> {
+    async function readTip() {
+      const value = Number(BigInt(await rpc(net, "eth_blockNumber", [])));
+      if (!Number.isSafeInteger(value) || value < 1)
+        throw Error("Invalid network height");
+      return value;
+    }
+    if (fresh) {
+      const value = await readTip();
+      tipCache.set("EVM:" + net, { value, at: Date.now() });
+      return value;
+    }
+    return cachedTip("EVM:" + net, readTip);
   }
 
   async function getEsploraTip(urls: string[], key: string): Promise<number> {
@@ -171,7 +236,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
   ): Promise<number | null> {
     try {
       if (coin === "ETH" || coin === "USDT" || coin === "USDC") {
-        return await getEvmBlockNumber(resolveEvmNetwork(network));
+        return await getEvmBlockNumber(resolveEvmNetwork(network), true);
       }
       if (coin === "USTC") return await getUstcHeight();
       if (coin === "BTC") return await getEsploraTip(btcApis, "BTC");
@@ -207,21 +272,13 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       }),
       getEsploraTip(urls, key),
     ]);
+    const matches: ChainMatch[] = [];
     for (const tx of txs) {
       if (!tx?.txid || usedHashes.has(tx.txid)) continue;
       const confirmed = Boolean(tx.status?.confirmed);
       const blockHeight = tx.status?.block_height || 0;
-      const blockTime = tx.status?.block_time
-        ? tx.status.block_time * 1000
-        : Date.now();
-      if (confirmed && blockTime < target.created - 120_000) continue;
-      if (
-        confirmed &&
-        target.startBlock &&
-        blockHeight > 0 &&
-        blockHeight < target.startBlock
-      )
-        continue;
+      const blockTime = confirmed ? Number(tx.status?.block_time) * 1000 : 0;
+      if (confirmed && (!blockTime || !blockHeight)) continue;
       let sum = 0n;
       for (const out of tx.vout || []) {
         if (out.scriptpubkey_address === target.address && out.value) {
@@ -231,14 +288,16 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       if (!meetsAmount(sum, target.expectedUnits)) continue;
       const confirmations =
         confirmed && blockHeight > 0 ? Math.max(1, tip - blockHeight + 1) : 0;
-      return {
-        txHash: tx.txid,
+      const match = {
+        txHash: tx.txid.toLowerCase(),
+        blockHeight,
         receivedUnits: sum,
         confirmations,
         timestamp: blockTime,
       };
+      if (currentTransfer(target, match)) matches.push(match);
     }
-    return null;
+    return unique(matches);
   }
 
   async function checkEsploraTx(
@@ -258,6 +317,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       }),
       getEsploraTip(urls, key),
     ]);
+    if (tx.txid?.toLowerCase() !== txHash.toLowerCase()) return null;
     let sum = 0n;
     for (const out of tx.vout || []) {
       if (out.scriptpubkey_address === address && out.value) {
@@ -269,12 +329,11 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     const confirmations =
       confirmed && blockHeight > 0 ? Math.max(1, tip - blockHeight + 1) : 0;
     return {
-      txHash: tx.txid || txHash,
+      txHash: txHash.toLowerCase(),
+      blockHeight,
       receivedUnits: sum,
       confirmations,
-      timestamp: tx.status?.block_time
-        ? tx.status.block_time * 1000
-        : Date.now(),
+      timestamp: confirmed ? Number(tx.status.block_time) * 1000 : 0,
     };
   }
 
@@ -282,72 +341,104 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     target: IntentTarget,
     usedHashes: Pick<Set<string>, "has">,
   ): Promise<ChainMatch | null> {
-    const queryKeys = target.reference
-      ? [target.reference, target.address]
-      : [target.address];
-    const seen = new Set<string>();
-    const candidates: Array<{
-      signature: string;
-      confirmationStatus?: string;
-      blockTime?: number | null;
-      err?: unknown;
-    }> = [];
-    for (const key of queryKeys) {
-      const list = (await rpc(solRpcs, "getSignaturesForAddress", [
-        key,
-        { limit: 10, commitment: "confirmed" },
-      ])) as typeof candidates;
-      for (const item of (list || []).slice(0, 10)) {
-        if (!item?.signature || item.err || seen.has(item.signature)) continue;
-        if (usedHashes.has(item.signature)) continue;
-        if (item.blockTime && item.blockTime * 1000 < target.created - 120_000)
-          continue;
-        seen.add(item.signature);
-        candidates.push(item);
-      }
-      if (candidates.length > 0 && key === target.reference) break;
+    if (!target.reference) return null;
+    const signatures = await rpc(solRpcs, "getSignaturesForAddress", [
+      target.reference,
+      { limit: 10, commitment: "confirmed" },
+    ]);
+    const matches: ChainMatch[] = [];
+    for (const item of signatures.slice(0, 10)) {
+      if (item.err || !item.signature || usedHashes.has(item.signature))
+        continue;
+      const match = await checkSolanaTx(
+        target.address,
+        item.signature,
+        target.reference,
+      );
+      if (
+        match &&
+        currentTransfer(target, match) &&
+        meetsAmount(match.receivedUnits, target.expectedUnits)
+      )
+        matches.push(match);
     }
-    for (const c of candidates) {
-      const match = await checkSolanaTx(target.address, c.signature);
-      if (match && meetsAmount(match.receivedUnits, target.expectedUnits)) {
-        return match;
-      }
-    }
-    return null;
+    return unique(matches);
   }
 
   async function checkSolanaTx(
     address: string,
     signature: string,
+    reference?: string | null,
   ): Promise<ChainMatch | null> {
+    if (
+      !reference ||
+      !/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature) ||
+      base58.decode(signature).length !== 64
+    )
+      return null;
+    // Raw instructions preserve the extra non-signer reference that jsonParsed can omit.
     const [tx, statusRes] = await Promise.all([
       rpc(solRpcs, "getTransaction", [
         signature,
         {
-          encoding: "jsonParsed",
+          encoding: "json",
           maxSupportedTransactionVersion: 0,
           commitment: "confirmed",
         },
       ]),
       rpc(solRpcs, "getSignatureStatuses", [[signature]]),
     ]);
-    if (!tx || tx.meta?.err) return null;
-    const keys: Array<string | { pubkey: string }> =
-      tx.transaction?.message?.accountKeys || [];
-    const idx = keys.findIndex((k) =>
-      typeof k === "string" ? k === address : k.pubkey === address,
-    );
-    if (idx === -1) return null;
-    const pre = BigInt(tx.meta?.preBalances?.[idx] ?? 0);
-    const post = BigInt(tx.meta?.postBalances?.[idx] ?? 0);
-    const delta = post > pre ? post - pre : 0n;
     const status = statusRes?.value?.[0];
-    const confirmations = status?.confirmationStatus === "finalized" ? 1 : 0;
+    if (
+      !tx ||
+      tx.meta?.err !== null ||
+      !tx.blockTime ||
+      status?.err !== null ||
+      tx.transaction?.signatures?.[0] !== signature
+    )
+      return null;
+    const msg = tx.transaction.message;
+    const loaded = tx.meta.loadedAddresses;
+    const keys: string[] = [
+      ...msg.accountKeys,
+      ...(loaded?.writable ?? []),
+      ...(loaded?.readonly ?? []),
+    ];
+    const dest = keys.indexOf(address),
+      ref = keys.indexOf(reference);
+    const staticCount = msg.accountKeys.length;
+    const readonly =
+      ref < staticCount
+        ? ref >= msg.header.numRequiredSignatures &&
+          ref >= staticCount - msg.header.numReadonlyUnsignedAccounts
+        : ref >= staticCount + (loaded?.writable?.length ?? 0);
+    if (dest < 0 || ref < 0 || !readonly) return null;
+    let units = 0n;
+    for (const ix of msg.instructions) {
+      if (
+        keys[ix.programIdIndex] !== "11111111111111111111111111111111" ||
+        ix.accounts[1] !== dest ||
+        !ix.accounts.slice(2).includes(ref)
+      )
+        continue;
+      const data = Buffer.from(base58.decode(ix.data));
+      if (data.length === 12 && data.readUInt32LE(0) === 2)
+        units += data.readBigUInt64LE(4);
+    }
+    const before = tx.meta.preBalances[dest],
+      after = tx.meta.postBalances[dest];
+    if (
+      !Number.isSafeInteger(before) ||
+      !Number.isSafeInteger(after) ||
+      units <= 0n ||
+      BigInt(after) - BigInt(before) !== units
+    )
+      return null;
     return {
       txHash: signature,
-      receivedUnits: delta,
-      confirmations,
-      timestamp: tx.blockTime ? tx.blockTime * 1000 : Date.now(),
+      receivedUnits: units,
+      confirmations: status.confirmationStatus === "finalized" ? 1 : 0,
+      timestamp: tx.blockTime * 1000,
     };
   }
 
@@ -357,13 +448,10 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     target: IntentTarget,
     usedHashes: Pick<Set<string>, "has">,
   ): Promise<ChainMatch | null> {
-    const urls = evmRpcs[net];
     const tip = await getEvmBlockNumber(net);
-    const fromBlock = Math.max(
-      0,
-      target.startBlock ? target.startBlock - 1 : tip - 25,
-    );
-    const logs = (await rpc(urls, "eth_getLogs", [
+    if (!target.startBlock || tip <= target.startBlock) return null;
+    const fromBlock = target.startBlock + 1;
+    const logs = (await rpc(net, "eth_getLogs", [
       {
         address: evmNetworks[net].contracts[coin],
         fromBlock: "0x" + fromBlock.toString(16),
@@ -376,21 +464,30 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       data: string;
       removed?: boolean;
     }>;
+    const candidates = new Set<string>();
     for (const log of logs || []) {
-      if (log.removed || !log.transactionHash) continue;
-      const hash = log.transactionHash.toLowerCase();
-      if (usedHashes.has(hash)) continue;
-      const value = BigInt(log.data || "0x0");
-      if (!meetsAmount(value, target.expectedUnits)) continue;
-      const blockNum = Number(BigInt(log.blockNumber));
-      return {
-        txHash: hash,
-        receivedUnits: value,
-        confirmations: Math.max(1, tip - blockNum + 1),
-        timestamp: Date.now(),
-      };
+      const hash = log.transactionHash?.toLowerCase();
+      if (
+        !log.removed &&
+        hash &&
+        !usedHashes.has(hash) &&
+        BigInt(log.data) > 0n &&
+        BigInt(log.data) <= target.expectedUnits
+      )
+        candidates.add(hash);
+      if (candidates.size > 16) throw Error("Too many candidate transfers");
     }
-    return null;
+    const matches: ChainMatch[] = [];
+    for (const hash of candidates) {
+      const match = await checkEthTx(coin, net, target.address, hash);
+      if (
+        match &&
+        currentTransfer(target, match) &&
+        meetsAmount(match.receivedUnits, target.expectedUnits)
+      )
+        matches.push(match);
+    }
+    return unique(matches);
   }
 
   async function checkNativeEth(
@@ -398,37 +495,38 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     target: IntentTarget,
     usedHashes: Pick<Set<string>, "has">,
   ): Promise<ChainMatch | null> {
-    const urls = evmRpcs[net];
     const tip = await getEvmBlockNumber(net);
-    const fromBlock = Math.max(
-      tip - 15,
-      target.startBlock ? target.startBlock : tip - 5,
-    );
+    if (!target.startBlock || tip <= target.startBlock) return null;
+    // Scan forward across polls, including time spent offline. Never skip a gap on fast L2s.
+    const fromBlock =
+      Math.max(target.scannedThrough ?? 0, target.startBlock) + 1;
+    const through = Math.min(tip, fromBlock + 15);
+    const matches: ChainMatch[] = [];
     const toAddr = target.address.toLowerCase();
-    for (let b = tip; b >= fromBlock; b--) {
-      const block = await rpc(urls, "eth_getBlockByNumber", [
+    for (let b = fromBlock; b <= through; b++) {
+      const block = await rpc(net, "eth_getBlockByNumber", [
         "0x" + b.toString(16),
         true,
       ]);
-      if (!block?.transactions) continue;
+      if (!Array.isArray(block?.transactions) || Number(block.number) !== b)
+        throw Error("Incomplete network block");
       for (const tx of block.transactions) {
         if (!tx?.to || tx.to.toLowerCase() !== toAddr) continue;
         const hash = String(tx.hash).toLowerCase();
         if (usedHashes.has(hash)) continue;
         const val = BigInt(tx.value || "0x0");
         if (!meetsAmount(val, target.expectedUnits)) continue;
-        const receipt = await rpc(urls, "eth_getTransactionReceipt", [hash]);
-        if (!receipt || receipt.status !== "0x1") continue;
-        return {
-          txHash: hash,
-          receivedUnits: val,
-          confirmations: Math.max(1, tip - b + 1),
-          timestamp:
-            Number(BigInt(block.timestamp || "0x0")) * 1000 || Date.now(),
-        };
+        const match = await checkEthTx("ETH", net, target.address, hash);
+        if (
+          match &&
+          currentTransfer(target, match) &&
+          meetsAmount(match.receivedUnits, target.expectedUnits)
+        )
+          matches.push(match);
       }
     }
-    return null;
+    if (!matches.length) target.scanned?.(through, through < tip);
+    return unique(matches);
   }
 
   async function checkEthTx(
@@ -438,15 +536,37 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     txHash: string,
   ): Promise<ChainMatch | null> {
     if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null;
-    const urls = evmRpcs[net];
     const [tx, receipt, tip] = await Promise.all([
-      rpc(urls, "eth_getTransactionByHash", [txHash]),
-      rpc(urls, "eth_getTransactionReceipt", [txHash]),
+      rpc(net, "eth_getTransactionByHash", [txHash]),
+      rpc(net, "eth_getTransactionReceipt", [txHash]),
       getEvmBlockNumber(net),
     ]);
     if (!tx || !receipt || receipt.status !== "0x1") return null;
+    const hash = txHash.toLowerCase();
+    if (
+      tx.hash?.toLowerCase() !== hash ||
+      receipt.transactionHash?.toLowerCase() !== hash ||
+      !receipt.blockHash ||
+      tx.blockHash !== receipt.blockHash ||
+      tx.blockNumber !== receipt.blockNumber
+    )
+      return null;
     const blockNum = Number(BigInt(receipt.blockNumber));
-    const confirmations = Math.max(1, tip - blockNum + 1);
+    if (!Number.isSafeInteger(blockNum) || blockNum <= 0 || blockNum > tip)
+      return null;
+    // Resolve by height so that the receipt must still be on the canonical chain.
+    const block = await rpc(net, "eth_getBlockByNumber", [
+      receipt.blockNumber,
+      false,
+    ]);
+    if (
+      block?.hash !== receipt.blockHash ||
+      block.number !== receipt.blockNumber ||
+      !block.timestamp
+    )
+      return null;
+    const timestamp = Number(BigInt(block.timestamp)) * 1000;
+    const confirmations = tip - blockNum + 1;
     const targetAddr = address.toLowerCase();
     if (coin === "ETH") {
       if (!tx.to || tx.to.toLowerCase() !== targetAddr) return null;
@@ -454,7 +574,8 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
         txHash: txHash.toLowerCase(),
         receivedUnits: BigInt(tx.value || "0x0"),
         confirmations,
-        timestamp: Date.now(),
+        timestamp,
+        blockHeight: blockNum,
       };
     }
     const contract = evmNetworks[net].contracts[coin].toLowerCase();
@@ -462,6 +583,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     let total = 0n;
     for (const log of receipt.logs || []) {
       if (
+        !log.removed &&
         log.address?.toLowerCase() === contract &&
         log.topics?.[0]?.toLowerCase() === ERC20_TRANSFER_TOPIC &&
         log.topics?.[2]?.toLowerCase() === padded
@@ -474,7 +596,8 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       txHash: txHash.toLowerCase(),
       receivedUnits: total,
       confirmations,
-      timestamp: Date.now(),
+      timestamp,
+      blockHeight: blockNum,
     };
   }
 
@@ -494,22 +617,26 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       }),
       getUstcHeight(),
     ]);
+    const matches: ChainMatch[] = [];
     for (const tx of data?.tx_responses || []) {
       if (tx.code !== 0 || !tx.txhash) continue;
-      if (usedHashes.has(tx.txhash)) continue;
-      const ts = tx.timestamp ? Date.parse(tx.timestamp) : Date.now();
+      if (usedHashes.has(tx.txhash.toLowerCase())) continue;
+      const ts = Date.parse(tx.timestamp);
       if (ts < target.created - 120_000) continue;
       const received = extractUstcAmount(tx, target.address);
       if (!meetsAmount(received, target.expectedUnits)) continue;
       const height = Number(tx.height || 0);
-      return {
-        txHash: tx.txhash,
+      if (!height || height > tip) continue;
+      const match = {
+        txHash: tx.txhash.toLowerCase(),
+        blockHeight: height,
         receivedUnits: received,
         confirmations: height > 0 ? Math.max(1, tip - height + 1) : 1,
         timestamp: ts,
       };
+      if (currentTransfer(target, match)) matches.push(match);
     }
-    return null;
+    return unique(matches);
   }
 
   async function checkUstcTx(
@@ -528,14 +655,21 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       getUstcHeight(),
     ]);
     const tx = data?.tx_response;
-    if (!tx || tx.code !== 0) return null;
+    if (
+      !tx ||
+      tx.code !== 0 ||
+      tx.txhash?.toLowerCase() !== txHash.toLowerCase() ||
+      !(Number(tx.height) > 0 && Number(tx.height) <= tip)
+    )
+      return null;
     const received = extractUstcAmount(tx, address);
     const height = Number(tx.height || 0);
     return {
-      txHash: tx.txhash || txHash,
+      txHash: txHash.toLowerCase(),
+      blockHeight: height,
       receivedUnits: received,
       confirmations: height > 0 ? Math.max(1, tip - height + 1) : 1,
-      timestamp: tx.timestamp ? Date.parse(tx.timestamp) : Date.now(),
+      timestamp: Date.parse(tx.timestamp),
     };
   }
 
@@ -545,36 +679,32 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       target: IntentTarget,
       usedHashes: Pick<Set<string>, "has">,
     ): Promise<ChainMatch | null> {
-      try {
-        switch (target.coin) {
-          case "BTC":
-            return await checkEsplora(btcApis, "BTC", target, usedHashes);
-          case "LTC":
-            return await checkEsplora(ltcApis, "LTC", target, usedHashes);
-          case "SOL":
-            return await checkSolana(target, usedHashes);
-          case "USDT":
-          case "USDC":
-            return await checkErc20(
-              target.coin,
-              resolveEvmNetwork(target.network),
-              target,
-              usedHashes,
-            );
-          case "ETH":
-            return await checkNativeEth(
-              resolveEvmNetwork(target.network),
-              target,
-              usedHashes,
-            );
-          case "USTC":
-            return await checkUstc(target, usedHashes);
-          case "XMR":
-          case "LN":
-            return null;
-        }
-      } catch {
-        return null;
+      switch (target.coin) {
+        case "BTC":
+          return await checkEsplora(btcApis, "BTC", target, usedHashes);
+        case "LTC":
+          return await checkEsplora(ltcApis, "LTC", target, usedHashes);
+        case "SOL":
+          return await checkSolana(target, usedHashes);
+        case "USDT":
+        case "USDC":
+          return await checkErc20(
+            target.coin,
+            resolveEvmNetwork(target.network),
+            target,
+            usedHashes,
+          );
+        case "ETH":
+          return await checkNativeEth(
+            resolveEvmNetwork(target.network),
+            target,
+            usedHashes,
+          );
+        case "USTC":
+          return await checkUstc(target, usedHashes);
+        case "XMR":
+        case "LN":
+          return null;
       }
     },
     async checkTxHash(
@@ -583,6 +713,8 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       txHash: string,
       txKey?: string,
       network?: string | null,
+      reference?: string | null,
+      proofMessage?: string,
     ): Promise<ChainMatch | null> {
       const clean = txHash.trim();
       switch (coin) {
@@ -591,7 +723,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
         case "LTC":
           return checkEsploraTx(ltcApis, "LTC", address, clean);
         case "SOL":
-          return checkSolanaTx(address, clean);
+          return checkSolanaTx(address, clean, reference);
         case "ETH":
         case "USDT":
         case "USDC":
@@ -605,6 +737,25 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
             fetchMoneroTx(clean, fetchFn, rpcUrl),
           );
           if (!fetched) return null;
+          if (txKey !== undefined && process.env.MONERO_PROOF_URL) {
+            if (!proofMessage) return null;
+            const units = await checkWalletProof(
+              process.env.MONERO_PROOF_URL,
+              clean.toLowerCase(),
+              address,
+              proofMessage,
+              txKey,
+              fetchFn,
+            );
+            return units
+              ? {
+                  txHash: clean.toLowerCase(),
+                  receivedUnits: units,
+                  confirmations: fetched.confirmations,
+                  timestamp: fetched.timestamp,
+                }
+              : null;
+          }
           if (txKey !== undefined) {
             const verified = verifyMoneroTxKey(
               address,

@@ -15,15 +15,12 @@ export async function load({ request, route, setHeaders }) {
     "cache-control": isPublic
       ? "public, max-age=0, must-revalidate"
       : "private, no-store",
-    "referrer-policy": "no-referrer",
-    "x-frame-options": "DENY",
-    "x-content-type-options": "nosniff",
   });
   const ownsPage =
     !!session &&
     !!db
       .query(
-        "SELECT 1 FROM pages WHERE owner=? AND (expires IS NULL OR expires>?)",
+        "SELECT 1 FROM pages WHERE owner=? AND (expires IS NULL OR expires=0 OR expires>?)",
       )
       .get(session.user.id, Date.now());
   return {

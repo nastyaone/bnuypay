@@ -76,5 +76,24 @@ export function directory(actor: string, url: URL) {
     (SELECT count(*) FROM pages JOIN user ON owner=user.id WHERE suspended=0 AND expires IS NULL) live FROM user`,
     )
     .get()!;
-  return { accounts, stats, search, filter, page, last, count };
+  const now = Date.now();
+  const queue = db
+    .query<{ due: number; delayed: number; oldest: number | null }, [number]>(
+      "SELECT count(*) due, count(*) FILTER (WHERE attempts>0) delayed, min(next_check) oldest FROM intents WHERE status IN ('waiting','detected') AND next_check<=?",
+    )
+    .get(now)!;
+  return {
+    accounts,
+    stats,
+    search,
+    filter,
+    page,
+    last,
+    count,
+    queue: {
+      due: queue.due,
+      retries: queue.delayed,
+      seconds: queue.oldest ? Math.floor((now - queue.oldest) / 1000) : 0,
+    },
+  };
 }

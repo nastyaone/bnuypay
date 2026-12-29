@@ -35,6 +35,7 @@ type Rate = {
   fiat: Fiat;
   price: string;
   updated: number;
+  expires: number;
 };
 const minute = 60000;
 const unavailable = (fiat: Fiat) =>
@@ -69,6 +70,12 @@ export function createRates(
   ) {
     db.exec("ALTER TABLE rates ADD COLUMN fiat TEXT NOT NULL DEFAULT 'USD'");
   }
+  if (
+    !db
+      .query("SELECT 1 FROM pragma_table_info('rates') WHERE name='expires'")
+      .get()
+  )
+    db.exec("ALTER TABLE rates ADD COLUMN expires INTEGER NOT NULL DEFAULT 0");
   let nextFetch = 0,
     pending: Promise<void> | undefined;
   const current = new Map<string, Rate>();
@@ -98,16 +105,17 @@ export function createRates(
           fiat,
           price: new Money(spot).toFixed(),
           updated,
+          expires: Math.min(at + 2 * minute, updated + 5 * minute),
           id: crypto.randomUUID(),
         });
       }
     }
     db.transaction(() => {
-      db.query("DELETE FROM rates WHERE updated<?").run(at - 86400000);
+      db.query("DELETE FROM rates WHERE updated<?").run(at - 5 * minute);
       for (const r of rows)
         db.query(
-          "INSERT INTO rates(id,coin,fiat,price,updated) VALUES(?,?,?,?,?)",
-        ).run(r.id, r.coin, r.fiat, r.price, r.updated);
+          "INSERT INTO rates(id,coin,fiat,price,updated,expires) VALUES(?,?,?,?,?,?)",
+        ).run(r.id, r.coin, r.fiat, r.price, r.updated, r.expires);
     })();
     for (const r of rows) current.set(`${r.coin}:${r.fiat}`, r);
     if (rows.length) nextFetch = at + minute;
@@ -132,28 +140,34 @@ export function createRates(
           });
       await pending;
       const r = current.get(`${coin}:${f}`);
-      if (!r || now() - r.updated >= 4 * minute) return unavailable(f);
+      if (!r || now() >= r.expires || now() - r.updated >= 4 * minute)
+        return unavailable(f);
       return {
         coin,
         fiat: f,
         ...convert(coin, fiatAmount, r.price),
         rate: r.price,
         rateId: r.id,
-        ttl: Math.min(2 * minute, r.updated + 5 * minute - now()),
+        ttl: r.expires - now(),
       };
     },
-    // A wallet handoff can outlive the displayed quote. Retain the original rate for late notes.
+    // Only the frozen intent survives this deadline. Reusing the snapshot cannot extend it.
     reported(coin: Coin, fiatAmount: string, id: string, fiat: Fiat = "USD") {
       const f: Fiat = Object.hasOwn(fiats, fiat) ? fiat : "USD";
       const r =
         typeof id === "string" &&
         db
           .query<Rate, [string, string, string, number]>(
-            "SELECT * FROM rates WHERE id=? AND coin=? AND fiat=? AND updated>?",
+            "SELECT * FROM rates WHERE id=? AND coin=? AND fiat=? AND expires>?",
           )
-          .get(id, coin, f, now() - 86400000);
+          .get(id, coin, f, now());
       if (!r) error(409, "This quote is no longer available.");
-      return { fiat: f, ...convert(coin, fiatAmount, r.price) };
+      return {
+        fiat: f,
+        quoteExpires: r.expires,
+        quotedAt: r.updated,
+        ...convert(coin, fiatAmount, r.price),
+      };
     },
   };
 }
