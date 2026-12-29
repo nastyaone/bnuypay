@@ -284,7 +284,7 @@ test("Monero intent proof rejects underpayment and promotes on confirmation", as
             as_json: JSON.stringify(txJson),
             in_pool: inPool,
             block_height: inPool ? 0 : 3_300_001,
-            block_timestamp: Math.floor(now / 1000),
+            block_timestamp: Math.floor(now / 1000) - 600,
           },
         ],
       });

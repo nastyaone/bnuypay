@@ -94,12 +94,22 @@ test("EVM verification uses canonical successful receipts after checkout on ever
           result: responses[JSON.parse(String(init?.body)).method],
         });
       const chain = createVerifier(provider);
+      responses.eth_blockNumber = "0x64";
+      expect(await chain.getStartBlock(coin, network)).toBe(100);
+      responses.eth_blockNumber = "0x66";
       const lookup = () =>
         chain.checkTxHash(coin, address, hash, undefined, network);
       expect(currentTransfer(target, (await lookup())!)).toBeFalse();
       block.timestamp = Math.floor(created / 1000) + 1;
       const recent = (await lookup())!;
       expect(recent.receivedUnits).toBe(32n);
+      if (coin !== "ETH") {
+        responses.eth_getLogs = [
+          { transactionHash: hash, data: "0x" },
+          { transactionHash: hash, data: "0x20" },
+        ];
+        expect((await chain.checkIntent(target, new Set()))?.txHash).toBe(hash);
+      }
       expect(currentTransfer(target, recent)).toBeTrue();
       expect(
         currentTransfer({ ...target, startBlock: 101 }, recent),
@@ -304,10 +314,25 @@ test("legacy Lightning evidence is migrated once and new invoices cannot reuse p
   db.exec(
     "DROP INDEX unique_chain_payment; CREATE UNIQUE INDEX unique_payment_tx ON intents(coin,tx_hash)",
   );
-  db.query("UPDATE intents SET tx_hash=?").run(preimage);
+  db.query(
+    "UPDATE intents SET tx_hash=?, payment_hash=upper(payment_hash)",
+  ).run(preimage);
+  db.exec(
+    "DELETE FROM lightning_payments; INSERT INTO intents(id,owner,slug,coin,address,usd,amount,units,status,tx_hash,message,created,expires) SELECT 'unsupported',owner,slug,coin,address,usd,amount,units,'confirmed','legacy',message,created,expires FROM intents",
+  );
   for (let i = 0; i < 2; i++) {
     const migrated = fresh();
     expect(migrated.listConfirmed(input.owner)[0].txHash).toBe(paymentHash);
+    expect(
+      db
+        .query(
+          "SELECT status,message,tx_hash FROM intents WHERE id='unsupported'",
+        )
+        .get(),
+    ).toEqual({ status: "review", message: "", tx_hash: null });
+    await expect(migrated.create(invoice)).rejects.toMatchObject({
+      status: 409,
+    });
     expect(
       JSON.stringify(db.query("SELECT * FROM intents").all()),
     ).not.toContain(preimage);
@@ -397,11 +422,156 @@ test("native ETH catches up from its stored block after a restart", async () => 
   const load = () => createIntents(db, chain, () => now);
   const store = load();
   await store.create({ ...input, coin: "ETH", network: "ethereum", address });
-  tip = 121;
-  await chain.getStartBlock("ETH", "ethereum");
+  tip = 201;
   await store.tick();
   now += 5000;
   await load().tick();
-  expect(heights).toEqual(Array.from({ length: 21 }, (_, i) => 101 + i));
+  expect(heights).toEqual(Array.from({ length: 101 }, (_, i) => 101 + i));
+  db.close();
+});
+
+test("a new Terra Classic block refreshes a cached height before accepting a proof", async () => {
+  let height = 100;
+  const tx = {
+    txhash: match.txHash,
+    code: 0,
+    height: 101,
+    timestamp: new Date(created).toISOString(),
+    events: [
+      {
+        type: "transfer",
+        attributes: [
+          { key: "recipient", value: address },
+          { key: "amount", value: "12uusd" },
+        ],
+      },
+    ],
+  };
+  const chain = createVerifier(async (url) =>
+    Response.json(
+      url.endsWith("latest")
+        ? { block: { header: { height } } }
+        : { tx_response: tx },
+    ),
+  );
+  expect(await chain.getStartBlock("USTC")).toBe(100);
+  expect(await chain.checkTxHash("USTC", address, match.txHash)).toBeNull();
+  height = 101;
+  expect(
+    (await chain.checkTxHash("USTC", address, match.txHash))?.confirmations,
+  ).toBe(1);
+});
+
+test("block time drift requires independent checkout evidence", () => {
+  const target = {
+    coin: "ETH" as const,
+    created,
+    address,
+    reference: null,
+    expectedUnits: match.receivedUnits,
+    startBlock: 100,
+    now: () => created,
+  };
+  const early = { ...match, timestamp: created - 5000 };
+  expect(currentTransfer(target, early)).toBeTrue();
+  expect(currentTransfer(target, { ...early, blockHeight: 100 })).toBeFalse();
+  expect(
+    currentTransfer(target, { ...match, timestamp: created + 35000 }),
+  ).toBeFalse();
+  expect(
+    currentTransfer(
+      { ...target, coin: "SOL", reference: "checkout", startBlock: null },
+      early,
+    ),
+  ).toBeTrue();
+  expect(
+    currentTransfer({ ...target, coin: "XMR", startBlock: null }, early),
+  ).toBeFalse();
+  for (const coin of ["BTC", "LTC", "XMR"] as const) {
+    const pinned = {
+      ...target,
+      coin,
+      startBlock: null,
+      detectedHash: match.txHash,
+    };
+    for (const drift of [-3600000, 3600000]) {
+      const mined = { ...match, timestamp: created + drift };
+      expect(currentTransfer(pinned, mined)).toBeTrue();
+      expect(
+        currentTransfer({ ...pinned, detectedHash: "different" }, mined),
+      ).toBeFalse();
+    }
+  }
+});
+test("Esplora excludes already claimed hashes regardless of case", async () => {
+  const hash = "ab".repeat(32);
+  const chain = createVerifier(async (url) =>
+    url.endsWith("/height")
+      ? new Response("100")
+      : Response.json([
+          {
+            txid: hash.toUpperCase(),
+            status: { confirmed: false },
+            vout: [{ scriptpubkey_address: address, value: 20000 }],
+          },
+        ]),
+  );
+  expect(
+    await chain.checkIntent(
+      {
+        coin: "BTC",
+        created,
+        address,
+        expectedUnits: 20000n,
+        startBlock: 100,
+        reference: null,
+      },
+      new Set([hash]),
+    ),
+  ).toBeNull();
+});
+
+test("an unpaid fast chain checkout finishes its final scan at a fixed height", async () => {
+  const db = new Database(":memory:");
+  let now = created,
+    tip = 100,
+    active = 0,
+    peak = 0;
+  const heights: number[] = [];
+  const chain = createVerifier(async (_, init) => {
+    const { method, params } = JSON.parse(String(init?.body));
+    if (method === "eth_getBlockByNumber") {
+      active++;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active--;
+      heights.push(Number(params[0]));
+      return Response.json({ result: { number: params[0], transactions: [] } });
+    }
+    return Response.json({
+      result: method === "eth_chainId" ? evmNetworks.arbitrum.chainId : tip,
+    });
+  });
+  const store = createIntents(db, chain, () => now);
+  const intent = await store.create({
+    ...input,
+    coin: "ETH",
+    network: "arbitrum",
+    address,
+  });
+  now += 15000;
+  tip += 60;
+  await store.tick();
+  expect(heights.length).toBe(60);
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThanOrEqual(4);
+  now = intent.expires;
+  tip = 260;
+  await store.tick();
+  now += 5000;
+  tip = 280;
+  await store.tick();
+  expect((await store.check(intent.id)).status).toBe("expired");
+  expect(heights).toEqual(Array.from({ length: 160 }, (_, i) => 101 + i));
   db.close();
 });

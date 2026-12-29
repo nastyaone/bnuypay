@@ -225,10 +225,41 @@ try {
   await amount.fill("12,34");
   assert.equal(await amount.inputValue(), "12.34");
   await amount.clear();
+  // Simulate a provider returning after the displayed quote expires.
+  await p.route(
+    "**/api/quote",
+    (route) =>
+      route.fulfill({
+        json: {
+          usd: "10.00",
+          amount: "0.0002",
+          coin: "BTC",
+          fiat: "USD",
+          rateId: "short",
+          ttl: 2000,
+        },
+      }),
+    { times: 1 },
+  );
+  await p.route(
+    "**/api/intent",
+    async (route) => {
+      await wait(2100);
+      await route.fulfill({
+        status: 409,
+        json: { message: "Quote expired. Refresh and try again." },
+      });
+    },
+    { times: 1 },
+  );
+  await click("$10");
+  await click("Continue");
+  await p.getByRole("button", { name: "Retry rate" }).waitFor();
+  assert.equal(await amount.inputValue(), "10");
   const response = p.waitForResponse(
     (r) => r.url().endsWith("/api/quote") && r.request().method() === "POST",
   );
-  await click("$10");
+  await click("Retry rate");
   const price = await (await response).json();
   assert.equal(price.usd, "10.00", JSON.stringify(price));
   await p.getByText("≈ " + price.amount + " BTC").waitFor();

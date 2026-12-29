@@ -26,7 +26,10 @@ export type IntentTarget = {
   startBlock: number | null;
   reference: string | null;
   scannedThrough?: number | null;
-  scanned?: (height: number, more: boolean) => void;
+  now?: () => number;
+  detectedHash?: string | null;
+  finalHeight?: number | null;
+  scanned?: (height: number, tip: number) => void;
 };
 
 const ERC20_TRANSFER_TOPIC =
@@ -57,10 +60,22 @@ export function currentTransfer(target: IntentTarget, match: ChainMatch) {
       !match.blockHeight &&
       ["BTC", "LTC", "XMR"].includes(target.coin)
     );
+  if (!Number.isSafeInteger(match.timestamp) || match.timestamp <= 0)
+    return false;
+  const anchored = !!target.startBlock && !!match.blockHeight;
+  const pinned = !!target.detectedHash && target.detectedHash === match.txHash;
+  const mining = ["BTC", "LTC", "XMR"].includes(target.coin);
+  // A miner's clock can differ substantially from the time we saw this hash.
+  // Never extend the window for an unanchored proof on a shared address.
+  const skew =
+    mining && (pinned || anchored)
+      ? 7200000
+      : anchored || (target.coin === "SOL" && target.reference)
+        ? 30000
+        : 0;
   return (
-    Number.isSafeInteger(match.timestamp) &&
-    match.timestamp >= Math.floor(target.created / 1000) * 1000 &&
-    match.timestamp <= Date.now() + 30000
+    match.timestamp >= Math.floor(target.created / 1000) * 1000 - skew &&
+    match.timestamp <= (target.now ?? Date.now)() + Math.max(skew, 30000)
   );
 }
 
@@ -178,9 +193,13 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     });
   }
 
-  async function cachedTip(key: string, loader: () => Promise<number>) {
+  async function cachedTip(
+    key: string,
+    loader: () => Promise<number>,
+    fresh = false,
+  ) {
     const hit = tipCache.get(key);
-    if (hit && Date.now() - hit.at < 12000) return hit.value;
+    if (!fresh && hit && Date.now() - hit.at < 12000) return hit.value;
     const value = await loader();
     tipCache.set(key, { value, at: Date.now() });
     return value;
@@ -196,37 +215,42 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
         throw Error("Invalid network height");
       return value;
     }
-    if (fresh) {
-      const value = await readTip();
-      tipCache.set("EVM:" + net, { value, at: Date.now() });
-      return value;
-    }
-    return cachedTip("EVM:" + net, readTip);
+    return cachedTip("EVM:" + net, readTip, fresh);
   }
 
-  async function getEsploraTip(urls: string[], key: string): Promise<number> {
-    return cachedTip(key, () =>
-      withFallback(urls, async (baseUrl) => {
-        const res = await fetchFn(`${baseUrl}/blocks/tip/height`, {
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!res.ok) throw Error("Explorer unavailable");
-        return Number((await readBytes(res, 128)).toString().trim());
-      }),
+  async function getEsploraTip(
+    urls: string[],
+    key: string,
+    fresh = false,
+  ): Promise<number> {
+    return cachedTip(
+      key,
+      () =>
+        withFallback(urls, async (baseUrl) => {
+          const res = await fetchFn(`${baseUrl}/blocks/tip/height`, {
+            signal: AbortSignal.timeout(6000),
+          });
+          if (!res.ok) throw Error("Explorer unavailable");
+          return Number((await readBytes(res, 128)).toString().trim());
+        }),
+      fresh,
     );
   }
 
-  async function getUstcHeight(): Promise<number> {
-    return cachedTip("USTC", () =>
-      withFallback(ustcLcds, async (base) => {
-        const res = await fetchFn(
-          `${base}/cosmos/base/tendermint/v1beta1/blocks/latest`,
-          { signal: AbortSignal.timeout(6000) },
-        );
-        if (!res.ok) throw Error("Terra Classic LCD unavailable");
-        const data = await providerJson(res);
-        return Number(data?.block?.header?.height || 0);
-      }),
+  async function getUstcHeight(fresh = false): Promise<number> {
+    return cachedTip(
+      "USTC",
+      () =>
+        withFallback(ustcLcds, async (base) => {
+          const res = await fetchFn(
+            `${base}/cosmos/base/tendermint/v1beta1/blocks/latest`,
+            { signal: AbortSignal.timeout(6000) },
+          );
+          if (!res.ok) throw Error("Terra Classic LCD unavailable");
+          const data = await providerJson(res);
+          return Number(data?.block?.header?.height || 0);
+        }),
+      fresh,
     );
   }
 
@@ -238,9 +262,9 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       if (coin === "ETH" || coin === "USDT" || coin === "USDC") {
         return await getEvmBlockNumber(resolveEvmNetwork(network), true);
       }
-      if (coin === "USTC") return await getUstcHeight();
-      if (coin === "BTC") return await getEsploraTip(btcApis, "BTC");
-      if (coin === "LTC") return await getEsploraTip(ltcApis, "LTC");
+      if (coin === "USTC") return await getUstcHeight(true);
+      if (coin === "BTC") return await getEsploraTip(btcApis, "BTC", true);
+      if (coin === "LTC") return await getEsploraTip(ltcApis, "LTC", true);
       return null;
     } catch {
       return null;
@@ -274,7 +298,8 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     ]);
     const matches: ChainMatch[] = [];
     for (const tx of txs) {
-      if (!tx?.txid || usedHashes.has(tx.txid)) continue;
+      const hash = tx?.txid?.toLowerCase();
+      if (!hash || usedHashes.has(hash)) continue;
       const confirmed = Boolean(tx.status?.confirmed);
       const blockHeight = tx.status?.block_height || 0;
       const blockTime = confirmed ? Number(tx.status?.block_time) * 1000 : 0;
@@ -289,7 +314,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       const confirmations =
         confirmed && blockHeight > 0 ? Math.max(1, tip - blockHeight + 1) : 0;
       const match = {
-        txHash: tx.txid.toLowerCase(),
+        txHash: hash,
         blockHeight,
         receivedUnits: sum,
         confirmations,
@@ -448,14 +473,14 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     target: IntentTarget,
     usedHashes: Pick<Set<string>, "has">,
   ): Promise<ChainMatch | null> {
-    const tip = await getEvmBlockNumber(net);
+    const tip = await getEvmBlockNumber(net, true);
     if (!target.startBlock || tip <= target.startBlock) return null;
     const fromBlock = target.startBlock + 1;
     const logs = (await rpc(net, "eth_getLogs", [
       {
         address: evmNetworks[net].contracts[coin],
         fromBlock: "0x" + fromBlock.toString(16),
-        toBlock: "latest",
+        toBlock: "0x" + tip.toString(16),
         topics: [ERC20_TRANSFER_TOPIC, null, padAddressTopic(target.address)],
       },
     ])) as Array<{
@@ -471,6 +496,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
         !log.removed &&
         hash &&
         !usedHashes.has(hash) &&
+        /^0x[0-9a-f]+$/i.test(log.data) &&
         BigInt(log.data) > 0n &&
         BigInt(log.data) <= target.expectedUnits
       )
@@ -495,37 +521,52 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     target: IntentTarget,
     usedHashes: Pick<Set<string>, "has">,
   ): Promise<ChainMatch | null> {
-    const tip = await getEvmBlockNumber(net);
+    const tip = target.finalHeight ?? (await getEvmBlockNumber(net, true));
     if (!target.startBlock || tip <= target.startBlock) return null;
     // Scan forward across polls, including time spent offline. Never skip a gap on fast L2s.
     const fromBlock =
       Math.max(target.scannedThrough ?? 0, target.startBlock) + 1;
-    const through = Math.min(tip, fromBlock + 15);
+    const through = Math.min(tip, fromBlock + 79);
     const matches: ChainMatch[] = [];
     const toAddr = target.address.toLowerCase();
-    for (let b = fromBlock; b <= through; b++) {
-      const block = await rpc(net, "eth_getBlockByNumber", [
-        "0x" + b.toString(16),
-        true,
-      ]);
-      if (!Array.isArray(block?.transactions) || Number(block.number) !== b)
-        throw Error("Incomplete network block");
-      for (const tx of block.transactions) {
-        if (!tx?.to || tx.to.toLowerCase() !== toAddr) continue;
-        const hash = String(tx.hash).toLowerCase();
-        if (usedHashes.has(hash)) continue;
-        const val = BigInt(tx.value || "0x0");
-        if (!meetsAmount(val, target.expectedUnits)) continue;
-        const match = await checkEthTx("ETH", net, target.address, hash);
-        if (
-          match &&
-          currentTransfer(target, match) &&
-          meetsAmount(match.receivedUnits, target.expectedUnits)
-        )
-          matches.push(match);
+    // Limit both concurrent requests and total work. Advance only after a complete batch.
+    for (let start = fromBlock; start <= through; start += 4) {
+      const blocks = await Promise.all(
+        Array.from(
+          { length: Math.min(4, through - start + 1) },
+          async (_, offset) => {
+            const height = start + offset;
+            const block = await rpc(net, "eth_getBlockByNumber", [
+              "0x" + height.toString(16),
+              true,
+            ]);
+            if (
+              !Array.isArray(block?.transactions) ||
+              Number(block.number) !== height
+            )
+              throw Error("Incomplete network block");
+            return block;
+          },
+        ),
+      );
+      for (const block of blocks) {
+        for (const tx of block.transactions) {
+          if (!tx?.to || tx.to.toLowerCase() !== toAddr) continue;
+          const hash = String(tx.hash).toLowerCase();
+          if (usedHashes.has(hash)) continue;
+          const val = BigInt(tx.value || "0x0");
+          if (!meetsAmount(val, target.expectedUnits)) continue;
+          const match = await checkEthTx("ETH", net, target.address, hash);
+          if (
+            match &&
+            currentTransfer(target, match) &&
+            meetsAmount(match.receivedUnits, target.expectedUnits)
+          )
+            matches.push(match);
+        }
       }
     }
-    if (!matches.length) target.scanned?.(through, through < tip);
+    if (!matches.length) target.scanned?.(through, tip);
     return unique(matches);
   }
 
@@ -536,7 +577,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     txHash: string,
   ): Promise<ChainMatch | null> {
     if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null;
-    const [tx, receipt, tip] = await Promise.all([
+    const [tx, receipt, cachedHeight] = await Promise.all([
       rpc(net, "eth_getTransactionByHash", [txHash]),
       rpc(net, "eth_getTransactionReceipt", [txHash]),
       getEvmBlockNumber(net),
@@ -552,8 +593,12 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     )
       return null;
     const blockNum = Number(BigInt(receipt.blockNumber));
-    if (!Number.isSafeInteger(blockNum) || blockNum <= 0 || blockNum > tip)
-      return null;
+    if (!Number.isSafeInteger(blockNum) || blockNum <= 0) return null;
+    const tip =
+      blockNum > cachedHeight
+        ? await getEvmBlockNumber(net, true)
+        : cachedHeight;
+    if (blockNum > tip) return null;
     // Resolve by height so that the receipt must still be on the canonical chain.
     const block = await rpc(net, "eth_getBlockByNumber", [
       receipt.blockNumber,
@@ -588,7 +633,8 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
         log.topics?.[0]?.toLowerCase() === ERC20_TRANSFER_TOPIC &&
         log.topics?.[2]?.toLowerCase() === padded
       ) {
-        total += BigInt(log.data || "0x0");
+        if (!/^0x[0-9a-f]+$/i.test(log.data)) return null;
+        total += BigInt(log.data);
       }
     }
     if (total === 0n) return null;
@@ -615,7 +661,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
         if (!res.ok) throw Error(`HTTP ${res.status}`);
         return providerJson(res);
       }),
-      getUstcHeight(),
+      getUstcHeight(true),
     ]);
     const matches: ChainMatch[] = [];
     for (const tx of data?.tx_responses || []) {
@@ -644,7 +690,7 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
     txHash: string,
   ): Promise<ChainMatch | null> {
     if (!/^[0-9a-fA-F]{64}$/.test(txHash)) return null;
-    const [data, tip] = await Promise.all([
+    const [data, cachedHeight] = await Promise.all([
       withFallback(ustcLcds, async (base) => {
         const res = await fetchFn(`${base}/cosmos/tx/v1beta1/txs/${txHash}`, {
           signal: AbortSignal.timeout(7000),
@@ -655,6 +701,10 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
       getUstcHeight(),
     ]);
     const tx = data?.tx_response;
+    const tip =
+      Number(tx?.height) > cachedHeight
+        ? await getUstcHeight(true)
+        : cachedHeight;
     if (
       !tx ||
       tx.code !== 0 ||

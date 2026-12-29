@@ -314,6 +314,8 @@
         step = "pay";
       }
     } catch (e) {
+      now = Date.now();
+      if (now >= expires) quote = null;
       error = (e as Error).message || "Couldn’t start payment. Try again.";
     } finally {
       loading = false;
@@ -573,7 +575,7 @@
                   <span>{fiat}</span>
                 </label>
                 <div class="conversion" aria-live="polite">
-                  {#if quote}
+                  {#if quote && (remaining || loading)}
                     <p>
                       {#if coin === "LN"}
                         ≈ {formatSats(quote.amount)} · {quote.amount} BTC

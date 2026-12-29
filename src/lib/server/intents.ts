@@ -55,6 +55,7 @@ type IntentRow = {
   attempts: number;
   next_check: number;
   scanned_through: number | null;
+  final_height: number | null;
 };
 
 export type ConfirmedTx = {
@@ -181,6 +182,7 @@ export function createIntents(
     ["next_check", "INTEGER NOT NULL DEFAULT 0"],
     ["attempts", "INTEGER NOT NULL DEFAULT 0"],
     ["scanned_through", "INTEGER"],
+    ["final_height", "INTEGER"],
     ["dismissed", "INTEGER NOT NULL DEFAULT 0"],
   ]) {
     if (
@@ -195,7 +197,7 @@ export function createIntents(
   db.transaction(() => {
     db.exec(`CREATE INDEX IF NOT EXISTS intent_checks ON intents(next_check) WHERE status IN ('waiting','detected');
       CREATE TABLE IF NOT EXISTS lightning_payments(hash TEXT PRIMARY KEY);
-      INSERT OR IGNORE INTO lightning_payments SELECT payment_hash FROM intents WHERE coin='LN' AND payment_hash IS NOT NULL;
+      INSERT OR IGNORE INTO lightning_payments SELECT lower(payment_hash) FROM intents WHERE coin='LN' AND payment_hash IS NOT NULL;
       CREATE INDEX IF NOT EXISTS intent_history ON intents(slug,owner);
       CREATE INDEX IF NOT EXISTS intent_destination ON intents(coin,network,address,units,expires);
     `);
@@ -225,13 +227,18 @@ export function createIntents(
           : null;
         const valid =
           hash &&
-          hash === row.payment_hash &&
+          hash === row.payment_hash?.toLowerCase() &&
           !db
             .query("SELECT 1 FROM intents WHERE coin='LN' AND tx_hash=?")
             .get(hash);
         db.query(
-          "UPDATE intents SET status=?,tx_hash=?,invoice=NULL,verify_url=NULL WHERE id=?",
-        ).run(valid ? row.status : "review", valid ? hash : null, row.id);
+          "UPDATE intents SET status=?,tx_hash=?,invoice=NULL,verify_url=NULL,message=?,payment_hash=lower(payment_hash) WHERE id=?",
+        ).run(
+          valid ? row.status : "review",
+          valid ? hash : null,
+          valid ? row.message : "",
+          row.id,
+        );
       }
     }
     db.exec(
@@ -264,6 +271,9 @@ export function createIntents(
       created: row.created,
       startBlock: row.start_block,
       reference: row.reference,
+      now,
+      detectedHash: row.tx_hash,
+      finalHeight: row.final_height,
     };
   }
 
@@ -294,7 +304,10 @@ export function createIntents(
       if (!meetsAmount(units, BigInt(row.units))) return current;
       if (
         match.ambiguous ||
-        (first && row.coin !== "LN" && (match.timestamp || ts) > row.expires)
+        (first &&
+          row.coin !== "LN" &&
+          ts > row.expires &&
+          (match.timestamp || ts) > row.expires)
       )
         return finish(row, "review");
       if (
@@ -473,7 +486,7 @@ export function createIntents(
 
   async function observe(
     row: IntentRow,
-    scanned: (height: number, more: boolean) => void,
+    scanned: (height: number, tip: number) => void,
   ): Promise<ChainMatch | null> {
     if (row.status === "detected" && row.tx_hash) {
       return verifier.checkTxHash(
@@ -524,13 +537,16 @@ export function createIntents(
       return toPublic(row, ts);
     lastChecked.set(id, ts);
     let scannedThrough = row.scanned_through,
+      finalHeight = row.final_height,
       catchingUp = false;
     let match: ChainMatch | null = null,
       failed = false;
     try {
-      match = await observe(row, (height, more) => {
+      match = await observe(row, (height, tip) => {
         scannedThrough = height;
-        catchingUp = more;
+        catchingUp = height < tip;
+        // Stop chasing blocks produced after the final check.
+        if (final) finalHeight = tip;
       });
     } catch {
       failed = true;
@@ -556,11 +572,12 @@ export function createIntents(
         : 12000;
     const next = now() + delay;
     db.query(
-      `UPDATE intents SET next_check=?, attempts=?,scanned_through=? WHERE id=? AND status=? AND tx_hash IS ?`,
+      `UPDATE intents SET next_check=?, attempts=?,scanned_through=?,final_height=? WHERE id=? AND status=? AND tx_hash IS ?`,
     ).run(
       row.status === "waiting" && !final ? Math.min(row.expires, next) : next,
       attempts,
       scannedThrough,
+      finalHeight,
       id,
       row.status,
       row.tx_hash,
@@ -726,7 +743,7 @@ export function createIntents(
     await Promise.all(tasks);
   }
   let timer: ReturnType<typeof setInterval> | undefined;
-  function startBackground(intervalMs = 5000) {
+  function startBackground(intervalMs = 1000) {
     if (timer) return;
     timer = setInterval(() => {
       void tick().catch(() => console.error("Payment queue update failed."));
