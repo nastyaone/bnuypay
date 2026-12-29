@@ -51,6 +51,14 @@ export const GET: RequestHandler = async (event) => {
       pending.set(ln, request);
     }
     const meta = await request;
+    const current = published(slug);
+    if (
+      !current ||
+      current.owner !== row.owner ||
+      profile(current).version !== p.version ||
+      profile(current).wallets.LN !== ln
+    )
+      return lnurlError(409, "This Lightning address has changed.");
     const body: Record<string, unknown> = {
       tag: "payRequest",
       callback: meta.callback,

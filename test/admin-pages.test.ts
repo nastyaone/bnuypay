@@ -215,6 +215,8 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     expect(adminDash).toContain("/page-two");
     expect(adminDash).toContain("/page-three");
     expect(adminDash).toContain("New page");
+    expect(adminDash).toContain("My pages");
+    expect(adminDash).toContain("/dashboard/account?page=page-two");
 
     const regularDash = await (
       await fetch(`${origin}/dashboard`, {
@@ -223,6 +225,37 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     ).text();
     expect(regularDash).toContain("/regular-one");
     expect(regularDash).not.toContain("New page");
+    expect(regularDash).toContain("My page");
+    expect(regularDash).toContain('href="/dashboard/account"');
+    expect(regularDash).not.toContain("Active sessions");
+    expect(regularDash).not.toContain("Session started");
+    expect(regularDash).not.toContain("Add passkey");
+    const accountPath = "/dashboard/account";
+    const account = await fetch(origin + accountPath, {
+      headers: { cookie: regularCookie },
+    });
+    expect(account.status).toBe(200);
+    expect(account.headers.get("cache-control")).toContain("no-store");
+    const accountData = await fetch(origin + accountPath + "/__data.json", {
+      headers: { cookie: regularCookie },
+    });
+    expect(accountData.status).toBe(200);
+    expect(accountData.headers.get("cache-control")).toContain("no-store");
+    const settings = await account.text();
+    for (const text of [
+      "regularuser",
+      "Change password",
+      "Optional",
+      "Add passkey",
+      "This session",
+      "Recent activity",
+      "Log out",
+    ])
+      expect(settings).toContain(text);
+    expect(settings).not.toContain("Release link");
+    expect(settings).not.toContain("/regular-one");
+    expect(settings).not.toContain("nastya_test");
+    expect(settings).not.toContain("super-secret-password-1");
 
     // Releasing page-two removes ONLY page-two; page-one & page-three stay intact
     const rel2 = await api("release", published2.profile, adminCookie);
@@ -231,8 +264,30 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     expect((await fetch(`${origin}/page-one`)).status).toBe(200);
     expect(getRow("page-three")).toBeTruthy();
 
+    const free = async (slug: string) =>
+      (await (await fetch(origin + "/api/available?slug=" + slug)).json()).free;
+    expect(await free("page-two")).toBeFalse();
+    expect((await api("claim", { slug: "page-two" }, adminCookie)).status).toBe(
+      409,
+    );
+    const unpublish = await api(
+      "unpublish",
+      (await pub1.json()).profile,
+      adminCookie,
+    );
+    expect(unpublish.status).toBe(200);
+    expect(getRow("page-one").expires).toBe(0);
+    expect(await free("page-one")).toBeFalse();
+    expect(
+      (await api("publish", (await unpublish.json()).profile, adminCookie))
+        .status,
+    ).toBe(200);
+    db.exec("UPDATE pages SET expires=1 WHERE slug='page-three'");
+    expect(await free("page-three")).toBeTrue();
+
     const visit = (path: string, cookie = "") =>
       fetch(origin + path, { headers: { cookie }, redirect: "manual" });
+    expect((await visit(accountPath)).status).toBe(303);
     expect((await visit("/admin")).status).toBe(303);
     expect((await visit("/admin", regularCookie)).status).toBe(403);
     const directory = await visit("/admin", adminCookie);
@@ -269,6 +324,7 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     expect((await api("admin", suspend, adminCookie)).status).toBe(200);
     for (const cookie of [regularCookie, otherCookie]) {
       expect((await visit("/dashboard", cookie)).status).toBe(303);
+      expect((await visit(accountPath, cookie)).status).toBe(303);
       expect((await api("save", published.profile, cookie)).status).toBe(401);
     }
     const blocked = await api("login", credentials);
@@ -302,6 +358,31 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     expect((await api("admin", remove, adminCookie)).status).toBe(200);
     expect((await visit("/regular-one")).status).toBe(404);
     expect((await visit("/page-one")).status).toBe(200);
+    expect(await free("regular-one")).toBeFalse();
+    expect((await visit("/api/intent?id=old")).status).toBe(405);
+    const invalid = await api("intent-status", { id: crypto.randomUUID() });
+    expect(invalid.status).toBe(403);
+    expect(invalid.headers.get("cache-control")).toContain("no-store");
+    const remote = db
+      .query<{ id: string }, [string]>("SELECT id FROM session WHERE userId=?")
+      .get(owner)!;
+    const live = getCookie(await api("login", credentials));
+    expect((await visit(accountPath, live)).status).toBe(200);
+    expect((await api("revoke-session", remote, adminCookie)).status).toBe(409);
+    expect((await api("revoke-session", remote, live)).status).toBe(200);
+    const spare = getCookie(await api("login", credentials));
+    const newPassword = crypto.randomUUID();
+    const changed = await api(
+      "change-password",
+      { currentPassword: credentials.password, newPassword },
+      live,
+    );
+    expect(changed.status).toBe(200);
+    expect((await visit("/dashboard", spare)).status).toBe(303);
+    expect((await visit("/dashboard", getCookie(changed))).status).toBe(200);
+    expect(
+      (await api("login", { ...credentials, password: newPassword })).status,
+    ).toBe(200);
     db.close();
   } finally {
     proc.kill();

@@ -28,7 +28,7 @@ test("USD uses cents and rounds each coin to native units only once", () => {
   );
 });
 
-test("coalesces requests, expires stale data and preserves original rate for notes", async () => {
+test("coalesces requests, expires stale data and enforces the displayed deadline", async () => {
   const db = new Database(":memory:");
   let time = 1000000000,
     calls = 0,
@@ -60,10 +60,12 @@ test("coalesces requests, expires stale data and preserves original rate for not
   price = 40000;
   expect((await rates.quote("BTC", "10")).amount).toBe("0.00025");
   expect(calls).toBe(2);
+  expect(rates.reported("BTC", "10", q.rateId).amount).toBe(q.amount);
+  time += 59999;
+  expect(() => rates.reported("BTC", "10", q.rateId)).toThrow();
   price = 0;
   time += 250000;
   await expect(rates.quote("BTC", "10")).rejects.toMatchObject({ status: 503 });
-  expect(rates.reported("BTC", "10", q.rateId).amount).toBe(q.amount);
   expect(() => rates.reported("ETH", "10", q.rateId)).toThrow();
   time += 86400000;
   expect(() => rates.reported("BTC", "10", q.rateId)).toThrow();

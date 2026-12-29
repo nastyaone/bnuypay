@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import {
@@ -263,7 +264,7 @@ test("Concurrent intents avoid amount collision and SOL embeds Solana Pay refere
 
 test("Monero intent proof rejects underpayment and promotes on confirmation", async () => {
   const db = new Database(":memory:");
-  const now = 1_700_000_000_000;
+  let now = 1_700_000_000_000;
   const spendPub = ed25519.Point.BASE.multiply(22222n).toBytes();
   const viewPub = ed25519.Point.BASE.multiply(33333n).toBytes();
   const xmrAddr = makeMoneroAddress(18, spendPub, viewPub);
@@ -283,7 +284,7 @@ test("Monero intent proof rejects underpayment and promotes on confirmation", as
             as_json: JSON.stringify(txJson),
             in_pool: inPool,
             block_height: inPool ? 0 : 3_300_001,
-            block_timestamp: Math.floor(now / 1000),
+            block_timestamp: Math.floor(now / 1000) - 600,
           },
         ],
       });
@@ -328,6 +329,10 @@ test("Monero intent proof rejects underpayment and promotes on confirmation", as
   // After 2 Monero blocks mine -> tick confirms without needing tx_key again!
   inPool = false;
   tipHeight = 3_300_002;
+  expect((await intents.check(good.id, true)).confirmations).toBe(1);
+  expect(intents.listConfirmed("u-xmr")).toHaveLength(0);
+  tipHeight++;
+  now += 12000;
   await intents.tick();
   const list = intents.listConfirmed("u-xmr");
   expect(list).toHaveLength(1);
@@ -398,12 +403,10 @@ test("L2 URIs, explorers, multi-RPC fallback, EUR rates, Lightning LUD-21, and p
   const intents = createIntents(db, createVerifier(), () => t, {
     requestInvoice: async () => ({
       invoice: "lnbc100000n1ptestinvoice",
+      paymentHash: "ab".repeat(32),
       verifyUrl: "https://getalby.com/lnurlp/verify/123",
     }),
-    checkVerify: async () => ({
-      settled,
-      preimage: settled ? "preimage-hex-123" : null,
-    }),
+    checkVerify: async () => ({ settled }),
   });
   const lnIntent = await intents.create({
     owner: "u-ln",
@@ -470,6 +473,11 @@ test("Lightning LNURL-pay, BOLT11, SSRF, LUD-21, and background tick", async () 
     return out.length ? out : [0];
   }
 
+  const upstreamMetadata = JSON.stringify([
+    ["text/plain", "Pay Felix on GetAlby"],
+    ["text/identifier", "felix@getalby.com"],
+  ]);
+
   function makeBolt11({
     hrp = "lnbc500n",
     timestamp = 1_700_000_000,
@@ -483,8 +491,26 @@ test("Lightning LNURL-pay, BOLT11, SSRF, LUD-21, and background tick", async () 
     // tag 'x' (6): expiry
     const xWords = intToWords(BigInt(expirySec));
     words.push(6, (xWords.length >> 5) & 31, xWords.length & 31, ...xWords);
-    // 104-word dummy signature
-    words.push(...new Array<number>(104).fill(0));
+    words.push(16, 1, 20, ...bech32.toWords(new Uint8Array(32).fill(3)));
+    words.push(
+      23,
+      1,
+      20,
+      ...bech32.toWords(createHash("sha256").update(upstreamMetadata).digest()),
+    );
+    const data = Buffer.alloc(Math.ceil((words.length * 5) / 8));
+    words.forEach((v, i) => {
+      for (let bit = 0; bit < 5; bit++) {
+        const n = i * 5 + bit;
+        data[n >> 3] |= ((v >> (4 - bit)) & 1) << (7 - (n % 8));
+      }
+    });
+    const sig = secp256k1.sign(
+      Buffer.concat([Buffer.from(hrp), data]),
+      new Uint8Array(32).fill(7),
+      { format: "recovered" },
+    );
+    words.push(...bech32.toWords(Uint8Array.of(...sig.slice(1), sig[0])));
     return bech32.encode(hrp, words, false);
   }
 
@@ -564,11 +590,6 @@ test("Lightning LNURL-pay, BOLT11, SSRF, LUD-21, and background tick", async () 
   expect(() =>
     decodeBolt11(makeBolt11({ hrp: "lnbc", timestamp: nowSec })),
   ).toThrow();
-
-  const upstreamMetadata = JSON.stringify([
-    ["text/plain", "Pay Felix on GetAlby"],
-    ["text/identifier", "felix@getalby.com"],
-  ]);
 
   let requestedCallback = "";
   let verifyResponse: Record<string, unknown> = {
@@ -679,27 +700,47 @@ test("Lightning LNURL-pay, BOLT11, SSRF, LUD-21, and background tick", async () 
       { invoice: validInvoice, paymentHash },
       mockFetch,
     ),
-  ).toEqual({ settled: false, preimage: null });
+  ).toEqual({ settled: false });
 
   verifyResponse = { status: "ERROR", settled: true, preimage };
-  expect(
-    await checkLightningVerifyUrl(
+  await expect(
+    checkLightningVerifyUrl(
       inv.verifyUrl!,
       { invoice: validInvoice, paymentHash },
       mockFetch,
     ),
-  ).toEqual({ settled: false, preimage: null });
+  ).rejects.toThrow("unavailable");
 
   // Wrong preimage (doesn't hash to paymentHash) is rejected
-  verifyResponse = { settled: true, preimage: "22".repeat(32) };
+  verifyResponse = {
+    settled: true,
+    pr: validInvoice,
+    preimage: "22".repeat(32),
+  };
   expect(
     await checkLightningVerifyUrl(
       inv.verifyUrl!,
       { invoice: validInvoice, paymentHash },
       mockFetch,
     ),
-  ).toEqual({ settled: false, preimage: null });
+  ).toEqual({ settled: false });
 
+  for (const incomplete of [
+    { settled: true },
+    { settled: true, pr: validInvoice },
+    { settled: true, preimage },
+  ]) {
+    verifyResponse = incomplete;
+    expect(
+      (
+        await checkLightningVerifyUrl(
+          inv.verifyUrl!,
+          { invoice: validInvoice, paymentHash },
+          mockFetch,
+        )
+      ).settled,
+    ).toBeFalse();
+  }
   // Valid preimage matching paymentHash succeeds
   verifyResponse = { settled: true, preimage, pr: validInvoice };
   expect(
@@ -708,7 +749,7 @@ test("Lightning LNURL-pay, BOLT11, SSRF, LUD-21, and background tick", async () 
       { invoice: validInvoice, paymentHash },
       mockFetch,
     ),
-  ).toEqual({ settled: true, preimage });
+  ).toEqual({ settled: true });
 
   // 4. Background tick() confirms waiting/just-expired LN intents (mobile flow)
   const db = new Database(":memory:");
@@ -745,5 +786,5 @@ test("Lightning LNURL-pay, BOLT11, SSRF, LUD-21, and background tick", async () 
   await intents.tick();
   const afterTick = await intents.check(created.id, true);
   expect(afterTick.status).toBe("confirmed");
-  expect(afterTick.txHash).toBe(preimage);
+  expect(afterTick.txHash).toBe(paymentHash);
 });

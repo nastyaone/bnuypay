@@ -1,7 +1,7 @@
 import { error, type RequestEvent } from "@sveltejs/kit";
 import { isIP } from "node:net";
 
-export function client(
+export function clientAddress(
   event: Pick<RequestEvent, "getClientAddress" | "request">,
 ) {
   const ip =
@@ -9,6 +9,13 @@ export function client(
       event.request.headers.get("cf-connecting-ip")) ||
     event.getClientAddress();
   if (!ip || !isIP(ip)) error(400, "Invalid client address.");
+  return ip;
+}
+
+export function client(
+  event: Pick<RequestEvent, "getClientAddress" | "request">,
+) {
+  const ip = clientAddress(event);
   // Count IPv6 privacy addresses on the same /64 together.
   if (ip.startsWith("::ffff:") && isIP(ip.slice(7)) === 4) return ip.slice(7);
   if (isIP(ip) === 6) {
@@ -105,4 +112,30 @@ export async function boundedRequest(request: Request, max: number) {
 }
 export async function providerJson(response: Response) {
   return JSON.parse((await readBytes(response, 4 * 1024 * 1024)).toString());
+}
+
+// Bound the account-level failure history independently of the network limits.
+export function loginThrottle(now = Date.now) {
+  const entries = new Map<
+    string,
+    { count: number; until: number; last: number }
+  >();
+  return {
+    check(user: string) {
+      const failure = entries.get(user);
+      if (failure && failure.until > now())
+        error(429, "Please wait before trying again.");
+    },
+    record(user: string, success: boolean) {
+      const prev = entries.get(user);
+      entries.delete(user);
+      if (success) return;
+      const at = now();
+      const count = prev && at - prev.last < 900000 ? prev.count + 1 : 1;
+      const delay =
+        count < 5 ? 0 : Math.min(60000, 1000 * 2 ** Math.min(count - 5, 6));
+      if (entries.size >= 10000) entries.delete(entries.keys().next().value!);
+      entries.set(user, { count, until: at + delay, last: at });
+    },
+  };
 }

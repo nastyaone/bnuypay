@@ -1,4 +1,5 @@
 import { readBytes } from "./limits";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bech32 } from "@scure/base";
 import { createHash } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -21,7 +22,8 @@ export type DecodedBolt11 = {
   timestamp: number;
   expirySec: number;
   expiresAt: number;
-  paymentHash: string | null;
+  paymentHash: string;
+  descriptionHash: string | null;
 };
 
 export type DnsResolver = (hostname: string) => Promise<string[]>;
@@ -307,7 +309,9 @@ export function decodeBolt11(pr: string): DecodedBolt11 {
   const dataEnd = words.length - 104;
   let pos = 7;
   let expirySec = 3600;
-  let paymentHash: string | null = null;
+  const fields = new Map<number, number[]>();
+  const invalid = () =>
+    new LnError(502, "Lightning provider returned a malformed invoice.");
 
   while (pos + 3 <= dataEnd) {
     const tag = words[pos];
@@ -321,21 +325,60 @@ export function decodeBolt11(pr: string): DecodedBolt11 {
     }
     const field = words.slice(pos, pos + len);
     pos += len;
-    if (tag === 1 && len === 52 && !paymentHash) {
-      // 'p' (1): 256-bit payment_hash (52 5-bit words = 260 bits -> 32 bytes)
-      const bytes = bech32.fromWords(field);
-      if (bytes.length >= 32) {
-        paymentHash = Buffer.from(bytes.slice(0, 32)).toString("hex");
-      }
-    } else if (tag === 6) {
-      // 'x' (6): expiry in seconds
-      expirySec = Number(wordsToBigInt(field));
+    if ([1, 16, 6, 13, 19, 23].includes(tag)) {
+      if (fields.has(tag)) throw invalid();
+      fields.set(tag, field);
     }
+    if (tag === 6) expirySec = Number(wordsToBigInt(field));
   }
-
+  if (
+    pos !== dataEnd ||
+    fields.get(1)?.length !== 52 ||
+    fields.get(16)?.length !== 52 ||
+    fields.has(13) === fields.has(23)
+  )
+    throw invalid();
+  let paymentHash: string,
+    descriptionHash: string | null = null;
+  try {
+    paymentHash = Buffer.from(bech32.fromWords(fields.get(1)!)).toString("hex");
+    bech32.fromWords(fields.get(16)!);
+    if (fields.has(23)) {
+      if (fields.get(23)!.length !== 52) throw invalid();
+      descriptionHash = Buffer.from(bech32.fromWords(fields.get(23)!)).toString(
+        "hex",
+      );
+    } else
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        bech32.fromWords(fields.get(13)!),
+      );
+    // BOLT 11 signs the HRP and the data words padded to the next byte.
+    const padded = words.slice(0, dataEnd);
+    while (padded.length % 8) padded.push(0);
+    const message = Buffer.concat([
+      Buffer.from(hrp),
+      bech32.fromWords(padded).slice(0, Math.ceil((dataEnd * 5) / 8)),
+    ]);
+    const sig = bech32.fromWords(words.slice(dataEnd));
+    if (sig[64] > 3) throw invalid();
+    const compact = sig.slice(0, 64);
+    const key = secp256k1.recoverPublicKey(
+      Uint8Array.of(sig[64], ...compact),
+      message,
+    );
+    if (
+      fields.has(19) &&
+      !Buffer.from(key).equals(bech32.fromWords(fields.get(19)!))
+    )
+      throw invalid();
+    if (!secp256k1.verify(compact, message, key, { lowS: fields.has(19) }))
+      throw invalid();
+  } catch {
+    throw invalid();
+  }
   if (
     !Number.isSafeInteger(timestamp) ||
-    !Number.isFinite(expirySec) ||
+    !Number.isSafeInteger((timestamp + expirySec) * 1000) ||
     expirySec <= 0
   ) {
     throw new LnError(502, "Lightning provider returned an invalid invoice.");
@@ -347,6 +390,7 @@ export function decodeBolt11(pr: string): DecodedBolt11 {
     expirySec,
     expiresAt: (timestamp + expirySec) * 1000,
     paymentHash,
+    descriptionHash,
   };
 }
 
@@ -421,7 +465,7 @@ export async function requestLightningInvoice(
   invoice: string;
   verifyUrl: string | null;
   expiresAt: number;
-  paymentHash: string | null;
+  paymentHash: string;
 }> {
   const meta = await fetchLnurlMetadata(lightningAddress, fetchFn, resolveDns);
   const msats = sats * 1000n;
@@ -473,6 +517,16 @@ export async function requestLightningInvoice(
       "Lightning provider returned an invoice for the wrong amount.",
     );
   }
+  if (
+    decoded.descriptionHash !==
+    createHash("sha256").update(meta.metadata).digest("hex")
+  )
+    throw new LnError(
+      502,
+      "Invoice does not match the Lightning address metadata.",
+    );
+  if (decoded.timestamp * 1000 > now() + 30000)
+    throw new LnError(502, "Lightning invoice is dated in the future.");
   if (decoded.expiresAt <= now()) {
     throw new LnError(
       502,
@@ -496,45 +550,27 @@ export async function checkLightningVerifyUrl(
   expected?: { invoice?: string | null; paymentHash?: string | null },
   fetchFn: FetchLike = fetch,
   resolveDns?: DnsResolver | null,
-): Promise<{ settled: boolean; preimage: string | null }> {
-  if (!isSafeHttpsUrl(verifyUrl)) return { settled: false, preimage: null };
-  let res: { status: number; ok: boolean; data: unknown };
-  try {
-    res = await safeFetchJson(verifyUrl, {
-      fetchFn,
-      timeoutMs: 6000,
-      resolveDns,
-    });
-  } catch {
-    return { settled: false, preimage: null };
-  }
-  if (!res.ok) return { settled: false, preimage: null };
+): Promise<{ settled: boolean }> {
+  if (!expected?.invoice || !expected.paymentHash || !isSafeHttpsUrl(verifyUrl))
+    return { settled: false };
+  const res = await safeFetchJson(verifyUrl, {
+    fetchFn,
+    timeoutMs: 6000,
+    resolveDns,
+  });
   const data = res.data as Record<string, unknown> | null;
-  if (!data || data.status === "ERROR" || data.settled !== true) {
-    return { settled: false, preimage: null };
-  }
+  if (!res.ok || !data || data.status === "ERROR")
+    throw new LnError(502, "Lightning verification unavailable.");
   if (
-    expected?.invoice &&
-    typeof data.pr === "string" &&
-    data.pr.trim().toLowerCase() !== expected.invoice.trim().toLowerCase()
-  ) {
-    return { settled: false, preimage: null };
-  }
-  let preimage: string | null = null;
-  if (typeof data.preimage === "string" && data.preimage.trim().length > 0) {
-    const cleanPreimage = data.preimage.trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(cleanPreimage)) {
-      return { settled: false, preimage: null };
-    }
-    if (expected?.paymentHash) {
-      const hash = createHash("sha256")
-        .update(Buffer.from(cleanPreimage, "hex"))
-        .digest("hex");
-      if (hash !== expected.paymentHash.toLowerCase()) {
-        return { settled: false, preimage: null };
-      }
-    }
-    preimage = cleanPreimage;
-  }
-  return { settled: true, preimage };
+    data.settled !== true ||
+    typeof data.pr !== "string" ||
+    data.pr.trim().toLowerCase() !== expected.invoice.trim().toLowerCase() ||
+    typeof data.preimage !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(data.preimage)
+  )
+    return { settled: false };
+  const hash = createHash("sha256")
+    .update(Buffer.from(data.preimage, "hex"))
+    .digest("hex");
+  return { settled: hash === expected.paymentHash.toLowerCase() };
 }

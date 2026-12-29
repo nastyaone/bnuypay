@@ -1,4 +1,5 @@
-FROM oven/bun:1.5.0-slim AS base
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS base
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json bun.lock ./
 
@@ -9,7 +10,7 @@ RUN bun run build
 
 FROM base AS runtime
 LABEL org.opencontainers.image.licenses="MIT"
-RUN bun install --production --frozen-lockfile && mkdir /data && chown bun:bun /data
+RUN bun install --production --frozen-lockfile && mkdir -m 700 /data && chown bun:bun /data
 COPY --from=build /app/build ./build
 COPY --from=build /app/static ./static
 COPY LICENSE ./LICENSE

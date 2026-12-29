@@ -12,6 +12,7 @@
   import { page } from "$app/state";
   import {
     evmNetworks,
+    tokenInfo,
     evmNetworkIds,
     networkFee,
     isEvmCoin,
@@ -129,6 +130,7 @@
       true,
     );
   }
+  const token = $derived(tokenInfo(coin, selected));
 </script>
 
 {#if evm}
@@ -206,6 +208,19 @@
 
 {#snippet editor()}
   <div class="editor">
+    {#if token}<p>
+        {token.name} on {evmNetworks[selected!].name} ·
+        <a
+          class="underline"
+          href={token.url}
+          title={token.contract}
+          target="_blank"
+          rel="noreferrer"
+          >Token contract {token.contract.slice(0, 6)}…{token.contract.slice(
+            -4,
+          )} ↗</a
+        >
+      </p>{/if}
     {#if !adding && onNetwork.length}
       {#each entries as entry, i}
         {#if entry.network === selected}

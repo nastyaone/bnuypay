@@ -31,9 +31,10 @@ esplora.listen(5185, "127.0.0.1");
 const b = await chromium.launch({ args: ["--no-sandbox"] });
 const p = await b.newPage({ viewport: { width: 1280, height: 880 } });
 const host = "http://localhost:5174";
-const user = "felix_dev",
-  slug = "felix",
-  pw = crypto.randomUUID();
+const user = "bunny",
+  slug = "bunny";
+let pw = crypto.randomUUID();
+const navigate = (name) => p.getByRole("link", { name, exact: true }).click();
 const click = (name) =>
   p.getByRole("button", { name, exact: true }).first().click();
 const fill = (name, v) => p.getByLabel(name, { exact: true }).fill(v);
@@ -88,7 +89,7 @@ try {
   await click("Create account & claim");
 
   await p.waitForURL("**/dashboard");
-  await fill("Display name", "Felix");
+  await fill("Display name", "bunny");
   await fill(
     "Bio",
     "I make tiny tools for the web. Thanks for supporting my work!",
@@ -150,8 +151,39 @@ try {
   }
   await click("Publish page");
   await p.getByText("Published", { exact: true }).waitFor();
-  await click("Account");
+  await click("Profile");
+  await fill("Bio", "I make tiny tools for the web. Thanks for your support!");
+  await navigate("Account");
+  await p.waitForURL(host + "/dashboard/account");
+  await p.getByText("Optional", { exact: true }).waitFor();
   await shot("Account");
+  for (const width of [1440, 1024, 820, 768, 390, 320]) {
+    await p.setViewportSize({ width, height: 844 });
+    assert(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      "Account overflow at " + width,
+    );
+    if (width === 390) await shot("MobileAccount");
+  }
+  await p.setViewportSize({ width: 1280, height: 880 });
+  await navigate("My page");
+  await p.waitForURL(host + "/dashboard");
+  assert.equal(await p.getByLabel("Display name").inputValue(), "bunny");
+  assert.equal(
+    await p.getByLabel("Bio", { exact: true }).inputValue(),
+    "I make tiny tools for the web. Thanks for your support!",
+  );
+  await navigate("Account");
+  await click("Change password");
+  await fill("Current password", pw);
+  pw = crypto.randomUUID();
+  await fill("New password", pw);
+  await click("Update password");
+  await p
+    .getByText("Password changed. Other sessions closed.", { exact: true })
+    .waitFor();
   const cdp = await p.context().newCDPSession(p);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -193,10 +225,41 @@ try {
   await amount.fill("12,34");
   assert.equal(await amount.inputValue(), "12.34");
   await amount.clear();
+  // Simulate a provider returning after the displayed quote expires.
+  await p.route(
+    "**/api/quote",
+    (route) =>
+      route.fulfill({
+        json: {
+          usd: "10.00",
+          amount: "0.0002",
+          coin: "BTC",
+          fiat: "USD",
+          rateId: "short",
+          ttl: 2000,
+        },
+      }),
+    { times: 1 },
+  );
+  await p.route(
+    "**/api/intent",
+    async (route) => {
+      await wait(2100);
+      await route.fulfill({
+        status: 409,
+        json: { message: "Quote expired. Refresh and try again." },
+      });
+    },
+    { times: 1 },
+  );
+  await click("$10");
+  await click("Continue");
+  await p.getByRole("button", { name: "Retry rate" }).waitFor();
+  assert.equal(await amount.inputValue(), "10");
   const response = p.waitForResponse(
     (r) => r.url().endsWith("/api/quote") && r.request().method() === "POST",
   );
-  await click("$10");
+  await click("Retry rate");
   const price = await (await response).json();
   assert.equal(price.usd, "10.00", JSON.stringify(price));
   await p.getByText("≈ " + price.amount + " BTC").waitFor();
@@ -208,7 +271,7 @@ try {
   await click("Add a message");
   await p
     .locator("textarea")
-    .fill("Your tools made my week. Thank you, Felix!");
+    .fill("Your tools made my week. Thank you, bunny!");
   await shot("Amount");
   await click("Continue");
   await p.locator(".qr").waitFor();
@@ -237,7 +300,7 @@ try {
   await p.setViewportSize({ width: 1280, height: 880 });
   await p.goto(host + "/dashboard");
   await click("Transactions");
-  await p.getByText("Your tools made my week. Thank you, Felix!").waitFor();
+  await p.getByText("Your tools made my week. Thank you, bunny!").waitFor();
   await p.getByText("$10.00").waitFor();
   assert.equal(await p.evaluate(() => window.chimes), 0);
   await p.getByText(price.amount + " BTC", { exact: false }).waitFor();
@@ -245,19 +308,30 @@ try {
   await click("Unpublish");
   await p.getByText("Page unpublished").waitFor();
   assert.equal((await p.request.get(host + "/" + slug)).status(), 404);
-  await click("Account");
+  await click("Profile");
   await click("Release link");
   await shot("Release");
   await p.locator("dialog").getByText("Release link", { exact: true }).click();
   await p.getByText("Choose your link").waitFor();
   await shot("Released");
-  await click("Account");
+  await navigate("Account");
   await click("Log out");
   await p.waitForURL(host + "/");
   await p.goto(host + "/login");
   await click("Log in with a passkey");
   await p.waitForURL("**/dashboard");
   console.log("Passkey login passed");
+  await navigate("Account");
+  await click("Remove passkey");
+  await p.getByRole("status").filter({ hasText: "Passkey removed" }).waitFor();
+  await click("Log out");
+  await p.waitForURL(host + "/");
+  await p.goto(host + "/login");
+  await fill("Username", user);
+  await fill("Password", pw);
+  await click("Continue");
+  await p.waitForURL("**/dashboard");
+  console.log("Password login without passkeys passed");
   await p.goto(host + "/" + slug);
   await shot("Unavailable");
 } catch (e) {

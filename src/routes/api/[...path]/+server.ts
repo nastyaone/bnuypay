@@ -10,7 +10,8 @@ import {
   isAdmin,
   ownedPage,
   claim,
-  day,
+  checkout,
+  recordEvent,
   available,
   published,
   profile,
@@ -33,11 +34,14 @@ import { moderate } from "#lib/server/admin";
 import {
   limit,
   client,
+  clientAddress,
+  loginThrottle,
   authWork,
   paymentWork,
   boundedRequest,
 } from "#lib/server/limits";
 const rates = createRates(db);
+const logins = loginThrottle();
 async function verify(token: string, action: string) {
   if (!turnstile) return;
   if (!env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY)
@@ -81,6 +85,16 @@ const handler: RequestHandler = async (event) => {
       request,
       ["save", "publish"].includes(path) ? 512000 : 16000,
     );
+  if (
+    path.startsWith("auth/") ||
+    path === "signup" ||
+    path === "login" ||
+    path === "change-password"
+  ) {
+    const headers = new Headers(request.headers);
+    headers.set("x-bnuy-client", clientAddress(event));
+    request = new Request(request, { headers });
+  }
   if (/^auth\/passkey\/[a-z-]+$/.test(path) || path === "auth/sign-out") {
     limit(ip, "passkey", 30);
     return authWork(() => auth.handler(request));
@@ -90,12 +104,6 @@ const handler: RequestHandler = async (event) => {
       { free: available(url.searchParams.get("slug") || "") },
       { headers: { "cache-control": "no-store" } },
     );
-  if (path === "intent" && request.method === "GET") {
-    const id = url.searchParams.get("id") || "";
-    if (!/^[0-9a-f-]{36}$/.test(id)) error(400, "Invalid payment session.");
-    const state = await paymentWork(() => intents.check(id));
-    return json(state, { headers: { "cache-control": "no-store" } });
-  }
   if (request.method !== "POST") error(405);
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") error(400);
@@ -139,6 +147,7 @@ const handler: RequestHandler = async (event) => {
       const email = alias ?? crypto.randomUUID() + "@user.invalid";
       if (signup && db.query("SELECT 1 FROM user WHERE name=?").get(name))
         error(409, "Username already taken.");
+      if (!signup) logins.check(name);
       const result = signup
         ? await auth.api.signUpEmail({
             body: { email, password, name },
@@ -150,6 +159,7 @@ const handler: RequestHandler = async (event) => {
             headers: request.headers,
             asResponse: true,
           });
+      if (!signup) logins.record(name, result.ok);
       if (!signup && result.status === 403)
         error(403, "This account is suspended.");
       if (!result.ok)
@@ -217,7 +227,12 @@ const handler: RequestHandler = async (event) => {
         : p.fiat || "USD";
     const addr = receiverAddress(p, c, network);
     if (!addr) error(400, "No receiving address is active for this network.");
-    const { amount, usd } = rates.reported(c, body.usd, body.rateId, fiat);
+    const { amount, usd, quotedAt, quoteExpires } = rates.reported(
+      c,
+      body.usd,
+      body.rateId,
+      fiat,
+    );
     limit("global", "create", 120);
     limit(slug, "page-create", 40);
     const created = await paymentWork(() =>
@@ -231,16 +246,29 @@ const handler: RequestHandler = async (event) => {
         usd,
         amount,
         message: msg,
+        quotedAt,
+        quoteExpires,
+        validateDestination() {
+          const current = published(slug);
+          if (!current || current.owner !== row.owner) return false;
+          const active = profile(current);
+          return (
+            active.version === p.version &&
+            receiverAddress(active, c, network) === addr
+          );
+        },
       }),
     );
-    if (published(slug)?.owner !== row.owner)
-      error(409, "Page no longer available.");
+    created.access = checkout.issue(created.id, created.expires);
     return json(created, { headers: { "cache-control": "no-store" } });
+  }
+  if (path === "intent-status") {
+    const id = checkout.require(body.id, body.access);
+    return json(await paymentWork(() => intents.check(id)));
   }
   if (path === "intent-proof") {
     limit(ip, "proof", 15);
-    const id = typeof body.id === "string" ? body.id : "";
-    if (!/^[0-9a-f-]{36}$/.test(id)) error(400, "Invalid payment session.");
+    const id = checkout.require(body.id, body.access);
     limit("global", "proofs", 90);
     const updated = await paymentWork(() =>
       intents.submitProof(id, body.txHash, body.txKey),
@@ -250,9 +278,55 @@ const handler: RequestHandler = async (event) => {
   const session = await activeSession(request.headers);
   if (!session) error(401, "Please log in again.");
   const id = session.user.id;
+  if (path === "dismiss-review") {
+    if (typeof body.id !== "string") error(400);
+    intents.dismissReview(id, body.id);
+    return json({ ok: true });
+  }
+  if (path === "change-password") {
+    limit(ip, "change-password", 5);
+    limit(id, "change-password-user", 5);
+    const { currentPassword, newPassword } = body;
+    if (
+      typeof currentPassword !== "string" ||
+      typeof newPassword !== "string" ||
+      newPassword.length < 10 ||
+      newPassword.length > 128 ||
+      newPassword === currentPassword
+    )
+      error(400, "Choose a different password with 10–128 characters.");
+    const result = await authWork(() =>
+      auth.api.changePassword({
+        asResponse: true,
+        headers: request.headers,
+        body: { currentPassword, newPassword, revokeOtherSessions: true },
+      }),
+    );
+    if (!result.ok)
+      error(
+        400,
+        "Could not change your password. Check your current password.",
+      );
+    const headers = new Headers();
+    for (const cookie of result.headers.getSetCookie())
+      headers.append("set-cookie", cookie);
+    recordEvent(id, "Password changed and other sessions closed");
+    return json({ ok: true }, { headers });
+  }
+  if (path === "revoke-session") {
+    if (typeof body.id !== "string" || body.id === session.session.id)
+      error(400);
+    const result = db
+      .query("DELETE FROM session WHERE userId=? AND id=?")
+      .run(id, body.id);
+    if (!result.changes) error(409, "This session has already ended.");
+    recordEvent(id, "Remote session closed");
+    return json({ ok: true });
+  }
   if (path === "admin") {
     limit(ip, "admin", 30);
     moderate.immediate(id, body);
+    recordEvent(id, "Moderation action: " + body.action);
     return json({ ok: true });
   }
   if (path === "check-address") {
@@ -267,6 +341,7 @@ const handler: RequestHandler = async (event) => {
   if (path === "claim") {
     limit(ip, "claim", isAdmin(id) ? 30 : 5);
     claim.immediate(id, slug);
+    recordEvent(id, "Claimed /" + slug);
     return json({ ok: true, slug });
   }
   const row = slug ? ownedPage(id, slug) : undefined;
@@ -274,6 +349,7 @@ const handler: RequestHandler = async (event) => {
     error(409, "Your page changed or expired. Reload to continue.");
   if (path === "release") {
     db.query("DELETE FROM pages WHERE owner=? AND slug=?").run(id, row.slug);
+    recordEvent(id, "Released /" + slug);
     return json({ ok: true });
   }
   if (!["save", "publish", "unpublish"].includes(path)) error(404);
@@ -282,12 +358,18 @@ const handler: RequestHandler = async (event) => {
   if (path === "unpublish" && row.expires !== null)
     error(409, "Already unpublished.");
   const expires =
-    path === "publish"
-      ? null
-      : path === "unpublish"
-        ? Date.now() + day
-        : row.expires;
-  if (!expires && !paymentMethods(p).length)
+    path === "publish" ? null : path === "unpublish" ? 0 : row.expires;
+  if (
+    path === "publish" &&
+    db
+      .query("SELECT 1 FROM published_names WHERE slug=? AND owner<>?")
+      .get(slug, id)
+  )
+    error(
+      409,
+      "This link has conflicting ownership records. Contact the operator or choose another link.",
+    );
+  if (expires === null && !paymentMethods(p).length)
     error(400, "Add a receiving address in Wallets first.");
   db.query("UPDATE pages SET profile=?,expires=? WHERE owner=? AND slug=?").run(
     JSON.stringify(p),
@@ -295,6 +377,17 @@ const handler: RequestHandler = async (event) => {
     id,
     row.slug,
   );
+  const previous = profile(row);
+  if (path !== "save")
+    recordEvent(
+      id,
+      (path === "publish" ? "Published /" : "Unpublished /") + slug,
+    );
+  if (
+    JSON.stringify([p.wallets, p.receivers, p.networks]) !==
+    JSON.stringify([previous.wallets, previous.receivers, previous.networks])
+  )
+    recordEvent(id, "Changed wallets on /" + slug);
   return json({ profile: p, expires });
 };
 export const GET = handler,
