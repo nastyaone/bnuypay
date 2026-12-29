@@ -9,6 +9,7 @@
     ChevronRight,
     RotateCcw,
     Search,
+    Settings,
     ShieldCheck,
     Trash2,
     X,
@@ -77,7 +78,11 @@
 </svelte:head>
 <div class="admin">
   <header class="top">
-    <Brand /><a href="/dashboard" class="btn"><ArrowLeft />My pages</a>
+    <Brand />
+    <div class="flex flex-wrap justify-end gap-2">
+      <a href="/admin/self-host" class="soft"><Settings />Self-hosting</a>
+      <a href="/dashboard" class="btn"><ArrowLeft />My pages</a>
+    </div>
   </header>
   <main class="reveal">
     <div class="overview">

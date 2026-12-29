@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+tool_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+env_file=.env
+backup_stage=
+env_stage=
+
+cleanup() {
+  if [[ -n $backup_stage ]]; then rm -rf -- "$backup_stage"; fi
+  if [[ -n $env_stage ]]; then rm -f -- "$env_stage"; fi
+}
+trap cleanup EXIT
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Run from the directory containing compose.yaml.
+
+  bnuy init https://pay.example.com
+  bnuy owner USERNAME
+  bnuy owner --promote USERNAME
+  bnuy doctor [--local]
+  bnuy backup DIRECTORY
+  bnuy restore DIRECTORY
+  bnuy upgrade IMAGE [BACKUP_DIRECTORY]
+EOF
+}
+
+compose() {
+  env -u BNUY_IMAGE -u BETTER_AUTH_SECRET -u ORIGIN docker compose \
+    --env-file "$env_file" -f compose.yaml "$@"
+}
+
+start() {
+  compose up -d --no-build --pull never --wait --wait-timeout 60 pay
+}
+
+create_env() {
+  ln -- "$env_stage" .env || fail "An .env file already exists."
+  env_file=.env
+}
+
+init() {
+  local origin=$1 secret line
+  [[ ! -e .env ]] || fail "An .env file already exists."
+  [[ $origin =~ ^https://([[:alnum:].-]+|\[[[:xdigit:]:.]+\])(:[0-9]{1,5})?$ ]] ||
+    fail "Enter the public HTTPS origin without a trailing slash."
+  secret=$(openssl rand -hex 48)
+  env_stage=$(mktemp ./.env.bnuy.XXXXXX)
+  while IFS= read -r line || [[ -n $line ]]; do
+    case "$line" in
+      ORIGIN=*) printf 'ORIGIN=%s\n' "$origin" ;;
+      BETTER_AUTH_SECRET=*) printf 'BETTER_AUTH_SECRET=%s\n' "$secret" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done < .env.example > "$env_stage"
+  create_env
+  printf 'Created .env. Start Bnuy Pay with docker compose up -d --wait.\n'
+}
+
+owner() {
+  local password confirm
+  if [[ $1 == --promote || ! -t 0 ]]; then
+    compose exec -T pay bun build/operator.js owner "$@"
+  else
+    IFS= read -rs -p 'Owner password: ' password
+    printf '\n'
+    IFS= read -rs -p 'Repeat password: ' confirm
+    printf '\n'
+    [[ $password == "$confirm" ]] || fail "Passwords did not match."
+    printf '%s\n' "$password" | compose exec -T pay bun build/operator.js owner "$@"
+  fi
+}
+
+checksums() (
+  cd -- "$1"
+  local files=(bnuy.sqlite instance.env image.id image.ref)
+  if [[ -f image.tar ]]; then files+=(image.tar); fi
+  sha256sum -- "${files[@]}"
+)
+
+prepare_backup() {
+  backup_destination=$1
+  [[ $backup_destination ]] || fail "Specify a backup directory."
+  [[ ! -e $backup_destination && ! -L $backup_destination ]] ||
+    fail "Backup destination already exists."
+  local parent secret running_origin settings proposed
+  parent=$(dirname -- "$backup_destination")
+  mkdir -p -- "$parent"
+  backup_stage=$(mktemp -d -- "$parent/.bnuy-backup.XXXXXXXX")
+
+  container=$(compose ps -q pay)
+  [[ $container && $container != *$'\n'* ]] || fail "Start exactly one pay container first."
+  image_id=$(docker inspect --format '{{.Image}}' "$container")
+  volume=$(docker inspect --format '{{range .Mounts}}{{if and (eq .Destination "/data") (eq .Type "volume")}}{{.Name}}{{end}}{{end}}' "$container")
+  [[ $volume ]] || fail "The pay container must use a Docker volume at /data."
+  secret=$(docker exec "$container" cat /run/secrets/auth_secret)
+  running_origin=$(docker exec "$container" printenv ORIGIN)
+  cp -- .env "$backup_stage/instance.env"
+  settings=$(env_file="$backup_stage/instance.env" compose config --environment)
+  proposed=$(sed -n 's/^BETTER_AUTH_SECRET=//p' <<< "$settings")
+  [[ $secret && $secret == "$proposed" ]] ||
+    fail "The running session secret differs from .env. Reapply the matching configuration before backing up."
+  proposed=$(sed -n 's/^ORIGIN=//p' <<< "$settings")
+  [[ $running_origin == "$proposed" ]] ||
+    fail "The running public origin differs from .env. Reapply the matching configuration before backing up."
+
+  local ref
+  ref=$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$image_id")
+  printf '%s\n' "$image_id" > "$backup_stage/image.id"
+  printf '%s\n' "$ref" > "$backup_stage/image.ref"
+  if [[ ! $ref ]]; then
+    docker image save -o "$backup_stage/image.tar" "$image_id"
+    chmod 600 "$backup_stage/image.tar"
+  fi
+}
+
+write_backup() {
+  docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=volume,source=$volume,target=/data" --entrypoint bun \
+    "$image_id" -e "$database_tool" -- snapshot > "$backup_stage/bnuy.sqlite" || return
+  checksums "$backup_stage" > "$backup_stage/SHA256SUMS" || return
+  mv -T --no-clobber -- "$backup_stage" "$backup_destination" || return
+  [[ ! -d $backup_stage ]] || return 1
+  backup_stage=
+  printf 'Verified backup saved to %s\n' "$backup_destination"
+}
+
+pin_image() {
+  local source=$1 image=$2
+  env_stage=$(mktemp ./.env.bnuy.XXXXXX) || return
+  sed '/^[[:space:]]*\(export[[:space:]]\+\)\?BNUY_IMAGE[[:space:]]*=/d' \
+    "$source" > "$env_stage" || return
+  printf '\nBNUY_IMAGE=%s\n' "$image" >> "$env_stage"
+}
+
+restore() {
+  local backup=$1 image ref id expected actual
+  [[ ! -e .env && ! -L .env ]] ||
+    fail "Restore in a fresh installation directory with a new Compose project and no .env."
+  expected=$(cat -- "$backup/SHA256SUMS")
+  actual=$(checksums "$backup") || fail "Some backup files are missing."
+  [[ $actual == "$expected" ]] || fail "Backup checksums failed."
+  id=$(cat -- "$backup/image.id")
+  ref=$(cat -- "$backup/image.ref")
+  [[ $id =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Invalid backup image ID."
+  if [[ $ref ]]; then
+    [[ $ref =~ ^[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$ ]] || fail "Invalid backup image reference."
+    image=$ref
+    if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image"; fi
+  else
+    if ! docker image inspect "$id" >/dev/null 2>&1; then docker image load -i "$backup/image.tar"; fi
+    image="bnuy-backup:${id#sha256:}"
+    docker tag "$id" "$image"
+  fi
+  [[ $(docker image inspect --format '{{.Id}}' "$image") == "$id" ]] ||
+    fail "The backup image does not match this host's image. Use the original platform."
+  pin_image "$backup/instance.env" "$image"
+  sed -i '/^[[:space:]]*\(export[[:space:]]\+\)\?COMPOSE_PROJECT_NAME[[:space:]]*=/d' "$env_stage"
+  if [[ ${COMPOSE_PROJECT_NAME:-} ]]; then
+    [[ $COMPOSE_PROJECT_NAME =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail "Invalid Compose project name."
+    printf 'COMPOSE_PROJECT_NAME=%s\n' "$COMPOSE_PROJECT_NAME" >> "$env_stage"
+  fi
+  env_file=$env_stage
+  [[ ! $(compose ps -aq pay) ]] || fail "This Compose project already has a pay container."
+  compose run --rm --no-deps -T --pull never --entrypoint bun \
+    pay -e "$database_tool" -- restore < "$backup/bnuy.sqlite"
+  create_env
+  start
+}
+
+upgrade() {
+  local image=$1 target=${2:-"backups/before-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"}
+  [[ $image =~ ^[a-zA-Z0-9._:/-]+(@sha256:[a-f0-9]{64}|:[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?)$ ]] ||
+    fail "Specify an exact version tag or image digest, such as ghcr.io/nastyaone/bnuypay:1.2.0."
+  if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image"; fi
+  prepare_backup "$target"
+  compose stop pay
+  if ! write_backup; then
+    docker start "$container" >/dev/null || fail "Backup failed and the current container could not restart."
+    fail "Backup failed. Restarted the current version."
+  fi
+  if ! pin_image .env "$image" || ! mv -T -- "$env_stage" .env; then
+    docker start "$container" >/dev/null || fail "Could not update .env or restart the current container."
+    fail "Could not update .env. Restarted the current version."
+  fi
+  env_stage=
+  if ! start; then
+    compose stop pay
+    fail "Upgrade failed. The app is stopped. Check Compose logs or restore $target in a fresh project."
+  fi
+  printf 'Upgraded to %s\n' "$image"
+}
+
+if [[ ${1:-} == --help || $# == 0 ]]; then usage; exit 0; fi
+[[ -f compose.yaml ]] || fail "Run this command from the installation directory."
+exec 9< .
+flock -xn 9 || fail "Another Bnuy Pay operation is running in this directory."
+command=$1
+shift
+case "$command:$#" in
+  init:1) init "$@" ;;
+  owner:1|owner:2) owner "$@" ;;
+  doctor:0|doctor:1) compose exec -T pay bun build/operator.js doctor "$@" ;;
+  backup:1)
+    database_tool=$(cat -- "$tool_dir/database.ts")
+    prepare_backup "$1"
+    write_backup || fail "Could not finish the backup."
+    ;;
+  restore:1)
+    database_tool=$(cat -- "$tool_dir/database.ts")
+    restore "$1"
+    ;;
+  upgrade:1|upgrade:2)
+    database_tool=$(cat -- "$tool_dir/database.ts")
+    upgrade "$@"
+    ;;
+  *) usage >&2; exit 1 ;;
+esac

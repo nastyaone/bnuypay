@@ -1,58 +1,77 @@
 # Self-host Bnuy Pay
 
-Use a Linux server with Docker Compose v2.30 or later. Point your domain at the server. These steps assume you run the reverse proxy on the same host.
+Use a Linux server with Docker Compose v2.30 or later, Bash, OpenSSL, and `flock`. Point your domain at the server and use your existing reverse proxy to terminate HTTPS.
 
-## Start the app
+## Install from a release
 
-In a fresh checkout, create a private configuration file and generate a session secret.
-
-```sh
-umask 077
-sed "s/^BETTER_AUTH_SECRET=.*/BETTER_AUTH_SECRET=$(openssl rand -hex 48)/" .env.example > .env
-```
-
-Set `ORIGIN=https://pay.example.com` in `.env` with your own hostname. Omit the trailing slash. Changing the hostname later affects passkeys. Keep your secret across upgrades. Compose mounts it at `/run/secrets/auth_secret`.
+Download `bnuypay-self-host.tar.gz` from the [release you want to run](https://github.com/nastyaone/bnuypay/releases). Extract it into the directory where you want to manage the instance. The bundle pins the image to that release.
 
 ```sh
-docker compose up -d --build
-docker compose logs --tail 30 pay
+tar -xzf bnuypay-self-host.tar.gz
+cd bnuypay-self-host
+./bnuy init https://pay.example.com
+docker compose up -d --wait
+./bnuy owner myusername
 ```
 
-Compose listens on `127.0.0.1:3000`. Set `PORT` to change the host port. Keep one app container per database.
+`init` makes a private `.env` with a generated session secret. Use your own HTTPS origin without a trailing slash. Keep the same origin and secret across upgrades so passkeys and active sessions continue to work.
 
-## Connect your domain
+Forward your domain to `127.0.0.1:3000`. Set `PORT` in `.env` to change the host port. Keep one app container per database. If you trust a client-IP header, set `ADDRESS_HEADER` to the header your proxy overwrites and keep the app port reachable only by the proxy. Use `TRUST_CLOUDFLARE=true` only when every request comes through a trusted Cloudflare proxy.
 
-For Caddy, replace the domain below and reload Caddy. Set `ADDRESS_HEADER=X-Real-IP` in `.env` so rate limits apply to each visitor. Only trust this header when the proxy overwrites it and visitors cannot reach the container directly.
+Signups start closed. The `owner` command prompts for a password and creates the first admin. On an existing instance with no admin, use `./bnuy owner --promote myusername` to grant an existing active user access. Sign in at `/login` and open **Admin → Self-hosting**.
 
-```caddyfile
-pay.example.com {
-    reverse_proxy 127.0.0.1:3000 {
-        header_up X-Real-IP {remote_host}
-    }
-}
-```
+## Choose a homepage
 
-Keep `TRUST_CLOUDFLARE=false` unless every request arrives through a trusted Cloudflare proxy. Limit request rates and timeouts at the proxy. The app limits requests and concurrent work within one process.
+Publish a payment page, then choose it under **Admin → Self-hosting → Homepage** and select **Save homepage**. Visitors can pay directly at your domain's root. The page keeps its original share link. Choose **Bnuy Pay landing page** to restore the default. If the selected page is unpublished or its owner is suspended, the root shows the default until the page becomes public again. Deleting the selected page resets the setting.
 
-## Control access
+## Configure and check the instance
 
-- The example enables signups. To keep the instance private, restrict access at the proxy while you create your account. Set `SIGNUPS_ENABLED=false` before opening access. Existing accounts can still log in.
+- Set `SIGNUPS_ENABLED=true` if you want to accept registrations through `/signup`.
 - To protect signup and password login, register your hostname in Cloudflare Turnstile. Set `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TURNSTILE_ENABLED=true`. The app requires both keys when enabled.
 - Set `GITHUB_LINK_ENABLED=false` to hide the GitHub icon in the landing page footer.
-- Apply changes with `docker compose up -d --pull never`. Test password sign-in on your public domain. You can also add a passkey on the Account page.
+- Set `PAYMENT_FOOTER_ENABLED=false` to hide the Bnuy Pay link and icon at the bottom of every payment page, including a payment page used as your homepage.
+- Apply configuration changes with `docker compose up -d --wait`. Test sign-in on your public domain. You can add a passkey on the Account page.
 
-## Store and update
+`GET /api/health` reports readiness after startup migrations and a SQLite check. It can be used as an uptime probe. Run `./bnuy doctor` to check local readiness, public HTTPS, proxy access to login, and the on-chain providers from the app container. Use `./bnuy doctor --local` before your domain or proxy is ready. Lightning and private wallet proof services depend on the receiver's setup.
 
-Compose keeps SQLite in the named volume `data` at `/data/bnuy.sqlite`. Back up the volume while the app is stopped or use SQLite's online backup API. Keep a separate backup of `.env`. Test restores before upgrading.
+## Back up and upgrade
 
-For a source install, pull the new code and run `docker compose up -d --build`. To use a published image instead, Compose defaults to `ghcr.io/nastyaone/bnuypay:1`. Set `BNUY_IMAGE` to pin an exact version (`1.0.0`), minor (`1.0`), major (`1`), or `latest`. Forks use their own owner and repository name.
+Compose keeps SQLite in the `data` volume. Run these commands from the instance directory.
 
 ```sh
-docker compose pull pay
-docker compose up -d --no-build --pull never
+./bnuy backup backups/2026-12-29
+./bnuy upgrade ghcr.io/nastyaone/bnuypay:VERSION
 ```
 
-CI checks pull requests and `main` without pushing images. Pushing a semver tag such as `v1.0.0` runs all checks, publishes versioned tags (`1.0.0`, `1.0`, `1`, and `latest` for stable releases) to GHCR, and creates a GitHub Release. Pre-release tags such as `v1.1.0-rc.1` do not move `latest` or major/minor tags. The first package may be private; set its visibility to Public in GitHub Packages before sharing.
+Replace `VERSION` with the exact release version. Download and review that release's notes for any required Compose or tooling changes. The backup command takes a consistent SQLite snapshot while the app runs, checks it, and saves the instance's `.env`, exact image, and file checksums. Registry images are recorded by digest. A locally built image is saved in the backup itself.
+
+Upgrade downloads the target image first, briefly stops the app to take a final verified snapshot, then starts the new image and waits for readiness. You can supply a backup directory as the second argument. If the service fails to start after the upgrade, the command stops it and prints the path to the recovery snapshot. Inspect `docker compose logs --tail 50 pay` for the startup error.
+
+Backups contain session secrets, credentials and payment history. Keep encrypted copies off the server. Keep the old image accessible in the registry or retain the image archive in the backup.
+
+## Restore on a new volume
+
+Use a fresh extraction of the self-host bundle on the same platform as the backup. Leave it without an `.env` file. On the same host, stop the original project first if it uses the same port. Use a distinct Compose project name.
+
+```sh
+COMPOSE_PROJECT_NAME=bnuy-recovery ./bnuy restore /path/to/backup
+```
+
+Restore verifies the snapshot and image, writes the database to a fresh volume, and starts the matching version with its settings and secret. Test the public login and homepage after recovery. Rolling back to a snapshot also rolls back the payment history written since that snapshot. Check affected payments in your receiving wallets before reopening the instance.
+
+## Build from source
+
+In a checkout, run the source equivalents of the release commands.
+
+```sh
+./ops/bnuy init https://pay.example.com
+docker compose up -d --build --wait
+./ops/bnuy owner myusername
+```
+
+Set a local `BNUY_IMAGE` tag in `.env` when you build from source. Keep using the same Compose project to retain its data volume. For an existing installation moving to a bundle, keep the same project name and `.env`, or use the backup and restore workflow to move it to a new project.
+
+CI checks pull requests and `main` without pushing images. A version tag builds and scans the image, runs the self-host lifecycle test, then publishes the image and bundle. Pre-releases use their own version tags.
 
 ## Payment privacy
 

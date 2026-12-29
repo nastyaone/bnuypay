@@ -998,7 +998,7 @@
             {#if intent.status === "confirmed" && page.data.signups}
               <p class="claim-page reveal">
                 Want your own page?
-                <a href="/#claim">Claim yours <ArrowUpRight /></a>
+                <a href="/signup">Claim yours <ArrowUpRight /></a>
               </p>
             {/if}
           {/if}
@@ -1007,9 +1007,11 @@
       {/if}
     {/key}
   </div>
-  <a class="powered" href="/">
-    <img src="/favicon.svg" alt="" width="17" />Bnuy Pay
-  </a>
+  {#if page.data.paymentFooterEnabled}
+    <a class="powered" href="/">
+      <img src="/favicon.svg" alt="" width="17" />Bnuy Pay
+    </a>
+  {/if}
 </div>
 
 <style>

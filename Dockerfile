@@ -6,7 +6,7 @@ COPY package.json bun.lock ./
 FROM base AS build
 RUN bun install --frozen-lockfile
 COPY . .
-RUN bun run build
+RUN bun run build && bun build src/lib/server/operator.ts --target=bun --packages=external --outfile=build/operator.js
 
 FROM base AS runtime
 LABEL org.opencontainers.image.licenses="MIT"
@@ -17,4 +17,5 @@ COPY LICENSE ./LICENSE
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DB_PATH=/data/bnuy.sqlite
 USER bun
 EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=6s --start-period=20s --start-interval=2s --retries=3 CMD ["bun", "build/operator.js", "ready"]
 CMD ["bun", "build/index.js"]

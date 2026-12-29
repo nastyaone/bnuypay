@@ -54,7 +54,7 @@
   <header class="top">
     <Brand />{#if signup || page.data.signups}<a
         class="soft"
-        href={signup ? "/login" : "/"}
+        href={signup ? "/login" : "/signup"}
       >
         {signup ? "Log in" : "Claim a link"}
       </a>{/if}

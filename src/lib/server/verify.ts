@@ -725,6 +725,29 @@ export function createVerifier(fetchFn: FetchLike = fetch) {
 
   return {
     getStartBlock,
+    providerHeights() {
+      return {
+        BTC: getEsploraTip(btcApis, "BTC"),
+        LTC: getEsploraTip(ltcApis, "LTC"),
+        Ethereum: getEvmBlockNumber("ethereum"),
+        Base: getEvmBlockNumber("base"),
+        Arbitrum: getEvmBlockNumber("arbitrum"),
+        Optimism: getEvmBlockNumber("optimism"),
+        Polygon: getEvmBlockNumber("polygon"),
+        SOL: rpc(solRpcs, "getSlot", []).then(Number),
+        USTC: getUstcHeight(),
+        XMR: withFallback(xmrRpcs, async (url) => {
+          const res = await fetchFn(url.replace(/\/$/, "") + "/get_info", {
+            signal: AbortSignal.timeout(6000),
+          });
+          if (!res.ok) throw Error("Monero node unavailable");
+          const height = Number((await providerJson(res)).height);
+          if (!Number.isSafeInteger(height) || height < 1)
+            throw Error("Invalid Monero height");
+          return height;
+        }),
+      };
+    },
     async checkIntent(
       target: IntentTarget,
       usedHashes: Pick<Set<string>, "has">,

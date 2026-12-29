@@ -31,6 +31,7 @@ import {
 } from "#lib/pay";
 import { createRates } from "#lib/server/rates";
 import { moderate } from "#lib/server/admin";
+import { usernamePattern, validPassword } from "#lib/server/password";
 import {
   limit,
   client,
@@ -117,17 +118,13 @@ const handler: RequestHandler = async (event) => {
           .trim()
           .toLowerCase(),
         password = body.password;
-      if (
-        typeof password !== "string" ||
-        password.length < 10 ||
-        password.length > 128
-      )
+      if (!validPassword(password))
         error(400, "Use 10–128 characters for your password.");
       const signup = path === "signup";
       if (
         "email" in body ||
         typeof body.username !== "string" ||
-        !/^[a-z0-9_-]{3,32}$/.test(name)
+        !usernamePattern.test(name)
       )
         error(
           400,

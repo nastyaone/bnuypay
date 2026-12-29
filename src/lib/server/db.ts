@@ -23,6 +23,7 @@ import {
 } from "../pay";
 import { paymentAccess } from "./access";
 import { createIntents } from "./intents";
+import { hashPassword, minPasswordLength, maxPasswordLength } from "./password";
 const authSecret =
   !building && env.BETTER_AUTH_SECRET_FILE
     ? readFileSync(env.BETTER_AUTH_SECRET_FILE, "utf8").trim()
@@ -50,6 +51,7 @@ function flag(name: string, fallback: boolean) {
 }
 export const signups = flag("SIGNUPS_ENABLED", true);
 export const githubLink = flag("GITHUB_LINK_ENABLED", true);
+export const paymentFooterEnabled = flag("PAYMENT_FOOTER_ENABLED", true);
 export const turnstile = flag(
   "TURNSTILE_ENABLED",
   !local || !!(env.TURNSTILE_SECRET_KEY || env.TURNSTILE_SITE_KEY),
@@ -84,9 +86,10 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     disableSignUp: !signups,
-    minPasswordLength: 10,
+    minPasswordLength,
+    maxPasswordLength,
     password: {
-      hash: (p) => Bun.password.hash(p),
+      hash: hashPassword,
       verify: ({ hash, password }) => Bun.password.verify(password, hash),
     },
   },
@@ -340,4 +343,8 @@ db.transaction(() => {
  CREATE TRIGGER IF NOT EXISTS reject_retired_name BEFORE INSERT ON pages WHEN EXISTS(SELECT 1 FROM published_names WHERE slug=NEW.slug)
  BEGIN SELECT RAISE(ABORT,'Reserved payment link'); END;`);
 }).immediate();
+db.exec(`CREATE TABLE IF NOT EXISTS instance_homepage (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  slug TEXT NOT NULL REFERENCES pages(slug) ON DELETE CASCADE
+)`);
 if (!building) intents.startBackground();
