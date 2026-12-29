@@ -1,6 +1,6 @@
 {
   "extends": "$app/tsconfig",
-  "include": ["src", "test", "ops/*.ts", "*"],
+  "include": ["src", "test", "*"],
   "compilerOptions": {
     "strict": true,
     "allowJs": true,

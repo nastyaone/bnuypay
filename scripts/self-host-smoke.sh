@@ -6,40 +6,37 @@ image=${1:?Supply a locally built release image}
 temp=$(mktemp -d)
 source_project="bnuy-smoke-$$"
 restore_project="$source_project-restore"
-upgrade_image="$source_project:1.2.3"
 origin=https://pay.example.test
+secret=$(openssl rand -hex 48)
 
 cleanup() {
-  local env_file
   for project in "$source_project" "$restore_project"; do
     [[ -f "$temp/$project/compose.yaml" ]] || continue
-    env_file=.env
-    if [[ ! -f "$temp/$project/.env" ]]; then env_file=.env.example; fi
     (cd -- "$temp/$project" && COMPOSE_PROJECT_NAME="$project" \
-      docker compose --env-file "$env_file" down --volumes -t 2) >&2 || true
+      docker compose down --volumes -t 2) >&2 || true
   done
-  docker image rm "$upgrade_image" >/dev/null 2>&1 || true
   rm -rf -- "$temp"
 }
 trap cleanup EXIT
 
-bash "$root/scripts/self-host-bundle.sh" "$image" "$temp/release.tar.gz"
 for project in "$source_project" "$restore_project"; do
   mkdir -- "$temp/$project"
-  tar -xzf "$temp/release.tar.gz" -C "$temp/$project" --strip-components=1
-  printf '\nPORT=0\n' >> "$temp/$project/.env.example"
+  sed '/^    build: \.$/d' "$root/compose.yaml" > "$temp/$project/compose.yaml"
+  cat > "$temp/$project/.env" <<EOF
+BNUY_IMAGE=$image
+ORIGIN=$origin
+BETTER_AUTH_SECRET=$secret
+SIGNUPS_ENABLED=false
+ADDRESS_HEADER=X-Real-IP
+PAYMENT_FOOTER_ENABLED=false
+PORT=0
+EOF
 done
 
 cd -- "$temp/$source_project"
 export COMPOSE_PROJECT_NAME=$source_project
-./bnuy init "$origin"
-printf '\nADDRESS_HEADER=X-Real-IP\nPAYMENT_FOOTER_ENABLED=false\n' >> .env
-if empty_backup_error=$(./bnuy backup "" 2>&1) || [[ $empty_backup_error != "Specify a backup directory." ]]; then
-  echo "Backup did not reject an empty destination" >&2
-  exit 1
-fi
-docker compose up -d --wait --wait-timeout 60
-./bnuy doctor --local
+docker compose up -d --no-build --pull never --wait --wait-timeout 60
+docker compose exec -T pay bnuy doctor --local
 binding=$(docker compose port pay 3000)
 url="http://localhost:${binding##*:}"
 curl --fail --silent --show-error "$url/api/health" | grep '"ready":true' >/dev/null
@@ -57,8 +54,8 @@ post() {
 password=$(openssl rand -hex 24)
 credentials=$(printf '{"username":"owner","password":"%s","slug":"owner-page"}' "$password")
 [[ $(post signup -w '%{http_code}' -o /dev/null --data "$credentials") == 403 ]]
-printf '%s\n' "$password" | ./bnuy owner owner
-if ./bnuy owner --promote owner; then
+printf '%s\n' "$password" | docker compose exec -T pay bnuy owner owner
+if docker compose exec -T pay bnuy owner --promote owner; then
   echo "A second owner initialization was accepted" >&2
   exit 1
 fi
@@ -94,28 +91,21 @@ done
 proxy -fsS "$url/" | grep "One payment link for all your wallets" >/dev/null
 [[ $(homepage owner-page) == 200 ]]
 
-./bnuy backup "$temp/online-backup"
-if ./bnuy restore "$temp/online-backup"; then
-  echo "Restore overwrote an existing instance" >&2
+docker compose exec -T pay bnuy backup > "$temp/bnuy-backup.sqlite"
+if docker compose exec -T pay bnuy restore < "$temp/bnuy-backup.sqlite"; then
+  echo "Restore overwrote an existing database" >&2
   exit 1
 fi
-docker tag "$image" "$upgrade_image"
-./bnuy upgrade "$upgrade_image" "$temp/pre-upgrade"
-binding=$(docker compose port pay 3000)
-url="http://localhost:${binding##*:}"
-proxy -fsS -b "$temp/cookies" "$url/admin/self-host" | grep "Self-hosting" >/dev/null
 
 cd -- "$temp/$restore_project"
 export COMPOSE_PROJECT_NAME=$restore_project
-cp -- "$temp/online-backup/SHA256SUMS" "$temp/valid-checksums"
-printf 'invalid checksum\n' >> "$temp/online-backup/SHA256SUMS"
-if ./bnuy restore "$temp/online-backup"; then
-  echo "Restore accepted an invalid backup" >&2
+if printf 'not a sqlite file\n' | docker compose run --rm -T --pull never pay bnuy restore; then
+  echo "Restore accepted a corrupted backup" >&2
   exit 1
 fi
-mv -- "$temp/valid-checksums" "$temp/online-backup/SHA256SUMS"
-./bnuy restore "$temp/online-backup"
-./bnuy doctor --local
+docker compose run --rm -T --pull never pay bnuy restore < "$temp/bnuy-backup.sqlite"
+docker compose up -d --no-build --pull never --wait --wait-timeout 60
+docker compose exec -T pay bnuy doctor --local
 binding=$(docker compose port pay 3000)
 url="http://localhost:${binding##*:}"
 proxy -fsS -b "$temp/cookies" "$url/admin/self-host" | grep "Self-hosting" >/dev/null
