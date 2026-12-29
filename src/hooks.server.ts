@@ -6,7 +6,10 @@ const requests = concurrency(96);
 export const handle: Handle = async ({ event, resolve }) => {
   let response: Response;
   try {
-    limit(client(event), "requests", 300);
+    const health =
+      event.route.id === "/api/health" &&
+      (event.request.method === "GET" || event.request.method === "HEAD");
+    if (!health) limit(client(event), "requests", 300);
     response = await requests(() => resolve(event));
   } catch (e) {
     if (!isHttpError(e)) throw e;

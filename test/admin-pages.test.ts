@@ -67,6 +67,7 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
         ...process.env,
         NODE_ENV: "development",
         SIGNUPS_ENABLED: "true",
+        PAYMENT_FOOTER_ENABLED: "true",
         TURNSTILE_ENABLED: "false",
         ORIGIN: origin,
         DB_PATH: dbPath,
@@ -98,6 +99,7 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     // 1. Legacy page is preserved and migrated to slug PRIMARY KEY
     const legacyPub = await fetch(`${origin}/legacypage`);
     expect(legacyPub.status).toBe(200);
+    expect(await legacyPub.text()).toContain('class="powered');
     const cols = db
       .query<{ name: string; pk: number }, []>(
         "SELECT name, pk FROM pragma_table_info('pages')",
@@ -205,6 +207,19 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     const published2 = await pub2.json();
     expect((await fetch(`${origin}/page-two`)).status).toBe(200);
 
+    const setHomepage = (slug: string, cookie: string) =>
+      fetch(origin + "/admin/self-host", {
+        method: "POST",
+        headers: { origin, cookie, accept: "text/html" },
+        body: new URLSearchParams({ homepage: slug }),
+        redirect: "manual",
+      });
+    expect((await setHomepage("page-two", "")).status).toBe(303);
+    expect((await setHomepage("page-two", regularCookie)).status).toBe(403);
+    expect((await setHomepage("page-three", adminCookie)).status).toBe(400);
+    expect((await setHomepage("page-two", adminCookie)).status).toBe(200);
+    expect(await (await fetch(origin + "/")).text()).toContain("Page Two");
+
     // Dashboard renders page switcher + New page for admin, not for regular user
     const adminDash = await (
       await fetch(`${origin}/dashboard?page=page-two`, {
@@ -263,6 +278,9 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
     expect((await fetch(`${origin}/page-two`)).status).toBe(404);
     expect((await fetch(`${origin}/page-one`)).status).toBe(200);
     expect(getRow("page-three")).toBeTruthy();
+    expect(await (await fetch(origin + "/")).text()).toContain(
+      "One payment link for all your wallets.",
+    );
 
     const free = async (slug: string) =>
       (await (await fetch(origin + "/api/available?slug=" + slug)).json()).free;
@@ -287,6 +305,12 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
 
     const visit = (path: string, cookie = "") =>
       fetch(origin + path, { headers: { cookie }, redirect: "manual" });
+    const ownSignup = await visit("/signup", regularCookie);
+    expect(ownSignup.status).toBe(303);
+    expect(ownSignup.headers.get("location")).toBe("/dashboard");
+    const adminSignupPage = await visit("/signup", adminCookie);
+    expect(adminSignupPage.status).toBe(200);
+    expect(await adminSignupPage.text()).toContain("Choose your link");
     expect((await visit(accountPath)).status).toBe(303);
     expect((await visit("/admin")).status).toBe(303);
     expect((await visit("/admin", regularCookie)).status).toBe(403);
@@ -316,12 +340,16 @@ test("legacy pages schema migration preserves existing page and allows multi-pag
       await api("publish", regular, regularCookie)
     ).json();
     expect((await visit("/regular-one")).status).toBe(200);
+    expect((await setHomepage("regular-one", adminCookie)).status).toBe(200);
     const credentials = {
       username: "regularuser",
       password: "super-secret-password-1",
     };
     const otherCookie = getCookie(await api("login", credentials));
     expect((await api("admin", suspend, adminCookie)).status).toBe(200);
+    expect(await (await fetch(origin + "/")).text()).toContain(
+      "One payment link for all your wallets.",
+    );
     for (const cookie of [regularCookie, otherCookie]) {
       expect((await visit("/dashboard", cookie)).status).toBe(303);
       expect((await visit(accountPath, cookie)).status).toBe(303);

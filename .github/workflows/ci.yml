@@ -50,3 +50,4 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: table
+      - run: bash scripts/self-host-smoke.sh bnuy:ci

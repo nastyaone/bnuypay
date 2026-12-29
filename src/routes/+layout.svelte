@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-  {#if page.route.id !== "/[slug]" || page.status !== 200}
+  {#if page.status !== 200 || (page.route.id !== "/[slug]" && !page.data.homepageProfile)}
     <title>Bnuy Pay • Get paid in crypto</title><meta
       name="description"
       content="Create a personal payment link for crypto tips. Payments go directly to your wallet."

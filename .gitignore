@@ -4,5 +4,6 @@ build
 .env*
 !.env.example
 *.sqlite*
+/backups/
 .taste-skill
 shots

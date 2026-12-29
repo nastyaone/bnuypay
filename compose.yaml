@@ -3,6 +3,7 @@ services:
     image: ${BNUY_IMAGE:-ghcr.io/nastyaone/bnuypay:1}
     build: .
     restart: unless-stopped
+    stop_grace_period: 35s
     secrets: [auth_secret]
     environment:
       ORIGIN: ${ORIGIN:?Set the public HTTPS origin in .env}
@@ -10,6 +11,7 @@ services:
       SIGNUPS_ENABLED: ${SIGNUPS_ENABLED:-true}
       TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
       GITHUB_LINK_ENABLED: ${GITHUB_LINK_ENABLED:-true}
+      PAYMENT_FOOTER_ENABLED: ${PAYMENT_FOOTER_ENABLED:-true}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}

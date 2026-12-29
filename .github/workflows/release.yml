@@ -61,6 +61,11 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: table
+      - name: Build and test the self-host bundle
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}"
+          bash scripts/self-host-smoke.sh "$image"
+          bash scripts/self-host-bundle.sh "$image" bnuypay-self-host.tar.gz
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -82,4 +87,8 @@ jobs:
           if [[ "$tag" == *-* ]]; then
             flags="$flags --prerelease"
           fi
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" $flags
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" bnuypay-self-host.tar.gz --clobber
+          else
+            gh release create "$tag" bnuypay-self-host.tar.gz --title "$tag" $flags
+          fi

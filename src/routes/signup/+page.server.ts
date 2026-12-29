@@ -1,5 +1,11 @@
 import { signups } from "#lib/server/db";
 import { redirect } from "@sveltejs/kit";
-export function load({ url }) {
-  if (!signups || !url.searchParams.get("slug")) redirect(303, "/");
-}
+import type { PageServerLoad } from "./$types";
+
+export const load: PageServerLoad = async ({ url, parent }) => {
+  if (!signups) redirect(303, "/");
+  if (!url.searchParams.get("slug")) {
+    const { ownsPage, isAdmin } = await parent();
+    if (ownsPage && !isAdmin) redirect(303, "/dashboard");
+  }
+};

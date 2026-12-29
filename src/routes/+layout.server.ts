@@ -3,6 +3,7 @@ import {
   origin,
   signups,
   githubLink,
+  paymentFooterEnabled,
   turnstile,
   db,
   isAdmin,
@@ -30,6 +31,7 @@ export async function load({ request, route, setHeaders }) {
     siteKey: turnstile ? env.TURNSTILE_SITE_KEY : "",
     signups,
     githubLink,
+    paymentFooterEnabled,
     host: new URL(origin).host,
   };
 }

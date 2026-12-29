@@ -128,7 +128,10 @@ export type LnHandlers = {
 
 export function createIntents(
   db: Database,
-  verifier = createVerifier(),
+  verifier: Pick<
+    ReturnType<typeof createVerifier>,
+    "getStartBlock" | "checkIntent" | "checkTxHash"
+  > = createVerifier(),
   now = Date.now,
   lnHandlers: LnHandlers = {
     requestInvoice: requestLightningInvoice,
