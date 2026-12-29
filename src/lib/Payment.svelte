@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
-    themes,
+    backgroundFor,
+    fontFamily,
     paymentMethods,
     assets,
     fiats,
@@ -71,7 +72,7 @@
     expires = $state(0),
     now = $state(Date.now());
 
-  let theme = $derived(themes[p.theme] ?? themes.Cloud);
+  let theme = $derived(backgroundFor(p));
   let fiat = $derived<Fiat>(p.fiat && p.fiat in fiats ? p.fiat : "USD");
   let fiatSym = $derived(fiats[fiat].symbol);
   let presets = $derived(
@@ -379,33 +380,54 @@
 </script>
 
 <div
+  role="region"
+  aria-label="Payment page"
   class={[
     "payment",
     p.theme,
     p.layout,
-    { preview, opening: opening && !preview, dark: p.theme === "Midnight" },
+    {
+      preview,
+      opening: opening && !preview,
+      dark: theme.dark,
+      original: theme.original,
+    },
   ]}
   style:--bunny-size={p.bunnySize === "Small"
     ? "54px"
     : p.bunnySize === "Large"
       ? "104px"
       : "78px"}
-  style:--art-opacity={p.intensity === "Subtle" ? 0.42 : 1}
-  style:--saturation={p.intensity === "Vivid" ? 1.65 : 1}
-  style:--bg={theme[0]}
-  style:--ink={theme[1]}
-  style:--paper={theme[2]}
-  style:--art={`url("${theme[3]}")`}
+  style:--art-opacity={theme.opacity}
+  style:--art-filter={theme.filter}
+  style:--bg={theme.base}
+  style:--ink={theme.ink}
+  style:--paper={theme.paper}
+  style:--art={`url("${theme.art}")`}
   style:--curve={p.shape === "Round"
     ? "32px"
     : p.shape === "Soft"
       ? "15px"
       : "3px"}
-  style:--face={p.font === "Mono"
-    ? "monospace"
-    : p.font === "Serif"
-      ? "Instrument Serif"
-      : "Inter Variable"}
+  style:--face={fontFamily(p.font)}
+  style:font-family={p.uiFont ? fontFamily(p.font) : undefined}
+  onpointermove={(event) => {
+    if (
+      event.pointerType !== "mouse" ||
+      !matchMedia("(prefers-reduced-motion: no-preference)").matches
+    )
+      return;
+    const el = event.currentTarget,
+      rect = el.getBoundingClientRect();
+    el.style.setProperty(
+      "--dx",
+      (0.5 - (event.clientX - rect.left) / rect.width) * 24 + "px",
+    );
+    el.style.setProperty(
+      "--dy",
+      (0.5 - (event.clientY - rect.top) / rect.height) * 18 + "px",
+    );
+  }}
 >
   <div class="stage">
     {#key step}
@@ -471,8 +493,8 @@
               }}
             >
               <img src={"/" + c + ".svg"} alt="" /><span class="grow text-left">
-                {#if c === "LN" && p.showRecommended !== false}<span
-                    class="lightning"
+                {#if c === (p.recommended ?? "LN") && p.showRecommended !== false}<span
+                    class="recommended-method"
                   >
                     {assets[c][0]}
                     <Recommended />
@@ -1003,8 +1025,13 @@
     position: relative;
     isolation: isolate;
     background: var(--bg);
-    --wash: linear-gradient(#ffffffd8, transparent 58%);
-    --art-size: cover;
+    --wash: linear-gradient(
+      #ffffffda,
+      #ffffff80 39%,
+      transparent 76%,
+      #ffffff73
+    );
+
     color: var(--ink);
     padding: 56px 18px 22px;
     gap: 40px;
@@ -1099,20 +1126,44 @@
     pointer-events: none;
     background:
       var(--wash),
-      var(--art) center bottom/var(--art-size) no-repeat,
+      var(--art) center bottom/var(--art-size, cover) no-repeat,
       var(--bg);
     opacity: var(--art-opacity);
-    filter: saturate(var(--saturation));
+    filter: var(--art-filter);
     transition:
       opacity 0.25s,
       filter 0.25s;
   }
-  .payment.Cloud {
-    --wash: linear-gradient(#fff, transparent 90%);
-    --art-size: 100% min(65%, 480px);
-  }
   .payment.dark {
-    --wash: linear-gradient(#0c0f18b8, transparent 52%);
+    --wash:
+      radial-gradient(
+        ellipse 430px 54% at 50% 30%,color-mix(
+          in srgb,var(--bg) 82%,transparent
+        ),transparent
+      ),linear-gradient(
+        color-mix(in srgb,var(--bg) 26%,transparent),
+        transparent 68%,color-mix(in srgb,var(--bg) 74%,transparent)
+      );
+  }
+  .payment.original {
+    --wash: linear-gradient(#ffffffd8,transparent 58%);
+  }
+  .payment.original.Cloud {
+    --wash: linear-gradient(#fff,transparent 90%);
+    --art-size: 100% min(65%,480px);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .payment::after {
+      inset: -14px;
+      transform: translate(var(--dx, 0), var(--dy, 0));
+      transition:
+        transform 0.8s ease-out,
+        opacity 0.25s,
+        filter 0.25s;
+    }
+    .payment {
+      overflow: clip;
+    }
   }
   .payment.dark .method,
   .payment.dark .checkout {
@@ -1180,6 +1231,7 @@
     margin-left: 0;
   }
   .identity p {
+    font-family: var(--face);
     margin: 10px auto 0;
     opacity: 0.76;
     max-width: 330px;
@@ -1238,7 +1290,7 @@
       box-shadow 0.26s cubic-bezier(0.22, 1, 0.36, 1),
       background-color 0.22s ease;
   }
-  .lightning {
+  .recommended-method {
     display: flex;
     align-items: center;
     gap: 4px 9px;
@@ -1518,7 +1570,6 @@
     margin: 0 2px;
   }
   .network-step h2 {
-    font-family: var(--face);
     font-size: 26px;
     letter-spacing: -0.04em;
     margin-bottom: 4px;

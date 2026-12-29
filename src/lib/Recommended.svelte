@@ -1,11 +1,9 @@
 <script lang="ts">
   import { Star } from "@lucide/svelte";
+  let { title }: { title?: string } = $props();
 </script>
 
-<span
-  class="recommendation"
-  title="Recommended for small Bitcoin tips with a Lightning wallet"
->
+<span class="recommendation" {title}>
   <Star fill="currentColor" aria-hidden="true" />Recommended
 </span>
 
@@ -19,9 +17,9 @@
     background: #f0eaff;
     border-radius: 99px;
     color: #6935c1;
-    font:
-      600 11px/1.35 "Inter Variable",
-      sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.35;
     letter-spacing: -0.02em;
   }
   .recommendation :global(svg.lucide) {

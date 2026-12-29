@@ -140,13 +140,17 @@ try {
   await click("Design");
   await shot("Design");
   for (const [theme, layout, font, shape] of [
-    ["Dusk", "Compact", "Serif", "Soft"],
-    ["Sakura", "Split", "Mono", "Square"],
-    ["Mist", "Classic", "Grotesk", "Round"],
-    ["Midnight", "Compact", "Grotesk", "Soft"],
-    ["Cloud", "Classic", "Grotesk", "Round"],
+    ["Dusk", "Compact", "Instrument Serif", "Soft"],
+    ["Sakura", "Split", "JetBrains Mono", "Square"],
+    ["Mist", "Classic", "Inter", "Round"],
+    ["Midnight", "Compact", "Inter", "Soft"],
+    ["Cloud", "Classic", "Inter", "Round"],
   ]) {
-    for (const n of [theme, layout, font, shape]) await click(n);
+    await click(theme === "Midnight" ? "Dark" : "Light");
+    for (const n of [theme, layout, shape]) await click(n);
+    await click("Choose font");
+    await click(font);
+    await click("Apply font");
     if (theme !== "Cloud") await shot(theme);
   }
   await click("Publish page");

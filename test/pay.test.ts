@@ -4,6 +4,9 @@ import {
   validAmount,
   coins,
   fresh,
+  fonts,
+  themes,
+  palette,
   detectSocialIcon,
 } from "../src/lib/pay";
 import { validAddress, validate } from "../src/lib/server/validate";
@@ -111,4 +114,49 @@ test("appearance settings persist and invalid choices use the original defaults"
     bunnySize: "Medium",
     intensity: "Normal",
   });
+});
+
+test("appearance settings survive saves and preserve legacy defaults", () => {
+  const p = fresh("cloud");
+  expect(p.bunny).toBeTrue();
+  expect(p.uiFont).toBeFalse();
+  for (const font of fonts) {
+    const result = validate(
+      {
+        ...p,
+        font,
+        uiFont: true,
+        dark: true,
+        bunny: false,
+        recommended: "BTC",
+      },
+      p.slug,
+    );
+    expect(result).toMatchObject({
+      font,
+      uiFont: true,
+      dark: true,
+      bunny: false,
+      recommended: "BTC",
+    });
+  }
+  delete p.dark;
+  delete p.uiFont;
+  p.theme = "Midnight";
+  expect(validate(p, p.slug)).toMatchObject({ dark: true, uiFont: false });
+  expect(palette({ ...p, dark: false }).dark).toBeFalse();
+});
+
+test("each theme has distinct light and dark backgrounds and thumbnails", async () => {
+  const paths = new Set<string>();
+  for (const theme of Object.keys(themes) as (keyof typeof themes)[]) {
+    for (const dark of [false, true]) {
+      const { art, thumbnail } = palette({ theme, dark });
+      for (const path of [art, thumbnail]) {
+        expect(await Bun.file("static" + path).exists()).toBeTrue();
+        paths.add(path);
+      }
+    }
+  }
+  expect(paths.size).toBe(48);
 });

@@ -4,7 +4,7 @@
   <img src="docs/images/wallet.svg" alt="Noncustodial">
   <img src="docs/images/lightning.svg" alt="Lightning">
   <img src="docs/images/passkeys.svg" alt="Passkeys">
-  <img src="docs/images/themes.svg" alt="8 themes">
+  <img src="docs/images/themes.svg" alt="12 themes">
   <a href="docs/self-host.md"><img src="docs/images/docker.svg" alt="Docker"></a>
 </p>
 
@@ -16,9 +16,9 @@ Accept BTC, Lightning, ETH, SOL, XMR, LTC, USDC, USDT, and USTC across Ethereum,
 
 ![Choose a network, scan a QR code, and confirm on-chain for Bunny](docs/images/checkout-flow.webp)
 
-Pick from eight themes, three layouts, and an interactive companion. Every published page generates its own Open Graph and X preview card.
+Choose from 12 illustrated themes in light or dark mode, 10 self-hosted fonts, and three layouts. Preview your typeface on your name and bio or the whole payment interface. New pages include the interactive bunny by default. Every published page generates its own Open Graph and X preview card.
 
-![Eight Bnuy Pay themes shown with Bunny's page](docs/images/themes.webp)
+![All 12 Bnuy Pay themes in light and dark mode](docs/images/theme-pairs.png)
 
 Manage addresses, track confirmed payments, and read supporter messages from one dashboard. Accounts use usernames, passwords, and optional passkeys, never an email address.
 
