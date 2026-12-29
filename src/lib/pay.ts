@@ -195,6 +195,9 @@ const gradientEnds = {
   Ember: ["#ffa880", "#793228"],
 } satisfies Record<keyof typeof themes, [string, string]>;
 
+// Version browser URLs independently of the filesystem paths used by share cards.
+const artworkVersion = "?v=2";
+
 export function backgroundFor(
   p: Pick<Profile, "theme" | "dark" | "intensity">,
 ) {
@@ -209,9 +212,10 @@ export function backgroundFor(
   return {
     ...theme,
     gradient,
+    thumbnailUrl: theme.thumbnail + artworkVersion,
     backgroundImage: gradient
       ? `linear-gradient(${gradient.join(",")})`
-      : `url("${theme.art}")`,
+      : `url("${theme.art}${artworkVersion}")`,
     filter: p.intensity === "Vivid" ? "saturate(1.65)" : "none",
   };
 }

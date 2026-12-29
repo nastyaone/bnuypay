@@ -186,7 +186,8 @@ test("Subtle replaces the entire illustration with a gradient in both modes", ()
       for (const intensity of ["Normal", "Vivid"] as const) {
         const scene = backgroundFor({ theme, dark, intensity });
         expect(scene.gradient).toBeNull();
-        expect(scene.backgroundImage).toBe(`url("${scene.art}")`);
+        expect(scene.backgroundImage).toBe(`url("${scene.art}?v=2")`);
+        expect(scene.thumbnailUrl).toBe(scene.thumbnail + "?v=2");
       }
     }
   }

@@ -903,7 +903,7 @@
                       >
                         {#if !swatch.gradient}
                           <img
-                            src={swatch.thumbnail}
+                            src={swatch.thumbnailUrl}
                             style:filter={swatch.filter}
                             alt=""
                           />
