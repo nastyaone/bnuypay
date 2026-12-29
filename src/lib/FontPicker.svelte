@@ -35,13 +35,9 @@
   </header>
   <div
     class="sample"
-    style:background-image={"linear-gradient(" +
-      theme.base +
-      "cc," +
-      theme.base +
-      '66),url("' +
-      theme.art +
-      '")'}
+    style:background-image={theme.gradient
+      ? theme.backgroundImage
+      : `linear-gradient(${theme.base}cc,${theme.base}66),${theme.backgroundImage}`}
     style:color={theme.ink}
   >
     <input

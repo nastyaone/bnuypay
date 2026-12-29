@@ -179,14 +179,39 @@ export function palette({
     thumbnail: path + "-thumb.webp",
   };
 }
+// Lower edge of each detail-free gradient, by light and dark mode.
+const gradientEnds = {
+  Cloud: ["#abd2ff", "#334e83"],
+  Dusk: ["#ffb79c", "#763850"],
+  Sakura: ["#ffbfd9", "#703451"],
+  Iris: ["#c1b6fc", "#493879"],
+  Mist: ["#b2d8cb", "#28524f"],
+  Dune: ["#ebca9f", "#674037"],
+  Lagoon: ["#98dfe9", "#105469"],
+  Midnight: ["#a9b5ed", "#303660"],
+  Aurora: ["#9be9d8", "#155658"],
+  Alpine: ["#bccfe9", "#374965"],
+  Meadow: ["#cae6a3", "#345840"],
+  Ember: ["#ffa880", "#793228"],
+} satisfies Record<keyof typeof themes, [string, string]>;
+
 export function backgroundFor(
   p: Pick<Profile, "theme" | "dark" | "intensity">,
 ) {
   const theme = palette(p);
-  const subtle = p.intensity === "Subtle";
+  const gradient =
+    p.intensity === "Subtle"
+      ? [
+          theme.dark ? theme.base : "#ffffff",
+          (gradientEnds[p.theme] ?? gradientEnds.Cloud)[Number(theme.dark)],
+        ]
+      : null;
   return {
     ...theme,
-    opacity: subtle ? 0.42 : 1,
+    gradient,
+    backgroundImage: gradient
+      ? `linear-gradient(${gradient.join(",")})`
+      : `url("${theme.art}")`,
     filter: p.intensity === "Vivid" ? "saturate(1.65)" : "none",
   };
 }

@@ -58,9 +58,9 @@ function image(path: string) {
 
 export async function renderShare(p: Profile, format: "x" | "og") {
   const methods = paymentMethods(p);
-  const { base, ink, paper, art, dark, opacity, filter } = backgroundFor(p);
+  const { base, ink, paper, art, dark, gradient, filter } = backgroundFor(p);
   const [bg, mark, bunny, ...icons] = await Promise.all([
-    image(art),
+    gradient ? null : image(art),
     image("/mark.svg"),
     image("/bnuy.webp"),
     ...methods.map((c) => image("/" + c + ".svg")),
@@ -70,18 +70,25 @@ export async function renderShare(p: Profile, format: "x" | "og") {
     ctx = canvas.getContext("2d");
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, 1200, h);
-  const scale = Math.max(1200 / bg.width, h / bg.height);
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  ctx.filter = filter;
-  ctx.drawImage(
-    bg,
-    (1200 - bg.width * scale) / 2,
-    h - bg.height * scale,
-    bg.width * scale,
-    bg.height * scale,
-  );
-  ctx.restore();
+  if (gradient) {
+    const fill = ctx.createLinearGradient(0, 0, 0, h);
+    fill.addColorStop(0, gradient[0]);
+    fill.addColorStop(1, gradient[1]);
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, 1200, h);
+  } else if (bg) {
+    const scale = Math.max(1200 / bg.width, h / bg.height);
+    ctx.save();
+    ctx.filter = filter;
+    ctx.drawImage(
+      bg,
+      (1200 - bg.width * scale) / 2,
+      h - bg.height * scale,
+      bg.width * scale,
+      bg.height * scale,
+    );
+    ctx.restore();
+  }
   const wash = ctx.createLinearGradient(0, 0, 850, h);
   wash.addColorStop(0, dark ? "#0c0f18ed" : "#ffffffee");
   wash.addColorStop(0.54, base + "ad");

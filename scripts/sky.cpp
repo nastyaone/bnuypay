@@ -24,11 +24,14 @@ float density(float x,float y,float z,int steps){
  return f;
 }
 unsigned char img[1152][2304][3];
-int main(){
+int main(int argc, char**){
+ const bool night=argc>1;
  for(float&v:grid)v=rand()/(float)RAND_MAX*2-1;
  #pragma omp parallel for schedule(dynamic)
  for(int j=0;j<1152;j++)for(int i=0;i<2304;i++){
  float x=(i-1152)/250.f,y=(1152-j)/250.f;
+ // Raise the distant bank in the central valley for portrait crops.
+ if(night)y-=.64f*exp(-x*x*.6f)+.22f;
  float A=0,L=0;
  for(float z=-1.85;z<1.85&&A<.997;z+=.033){
  float d=density(x,y,z,8);
@@ -40,6 +43,18 @@ int main(){
  float r=125+111*t,g=183+64*t,b=250+5*t;
  float grain=noise(i,j,7)*4;
  int k=0;
+ if(night){
+   float h=j/1152.f;
+   float stars=pow(sat(noise(i/3.f,j/3.f,23)),55.f);
+   float light=stars*.85f;
+   float sky[]={8+45*h*h,15+60*h*h,39+99*h*h};
+   float shadow[]={13,21,53},silver[]={144,171,210};
+   for(;k<3;k++){
+     float air=mix(sky[k],248.f,light);
+     img[j][i][k]=clamp(air*(1-A)+shadow[k]*A+silver[k]*L+grain*.58f,0.f,255.f);
+   }
+   continue;
+ }
  for(float v:{r*(1-A)+A*155+L*109,g*(1-A)+A*192+L*74,b*(1-A)+A*241+L*26})img[j][i][k++]=clamp(v+grain,0.f,255.f);
  }
  fwrite(img,1,sizeof(img),stdout);}

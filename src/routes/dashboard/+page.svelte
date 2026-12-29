@@ -15,6 +15,7 @@
     post,
     themes,
     palette,
+    backgroundFor,
     shapes,
     layouts,
     bunnySizes,
@@ -873,8 +874,19 @@
                     />
                   </div>
                 </div>
-                <div class="swatches">
+                <div
+                  class={["swatches", { night: dark }]}
+                  role="group"
+                  aria-label="Theme"
+                >
                   {#each themeNames as name}
+                    {const swatch = $derived(
+                      backgroundFor({
+                        theme: name,
+                        dark,
+                        intensity: p.intensity,
+                      }),
+                    )}
                     <button
                       onclick={() => {
                         if (p) {
@@ -884,13 +896,21 @@
                       }}
                       aria-pressed={p.theme === name}
                     >
-                      <span>
-                        <img
-                          src={palette({ theme: name, dark }).thumbnail}
-                          alt=""
-                        />
-                        {#if p.theme === name}<i><Check /></i>{/if}
-                      </span>{name}
+                      <span
+                        style:background-image={swatch.gradient
+                          ? swatch.backgroundImage
+                          : undefined}
+                      >
+                        {#if !swatch.gradient}
+                          <img
+                            src={swatch.thumbnail}
+                            style:filter={swatch.filter}
+                            alt=""
+                          />
+                        {/if}
+                      </span>
+                      <strong>{name}</strong>
+                      {#if p.theme === name}<i><Check /></i>{/if}
                     </button>
                   {/each}
                 </div>
@@ -1592,12 +1612,6 @@
       justify-content: end;
     }
   }
-  .swatches {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px 8px;
-    font-size: 13px;
-  }
   .modes {
     display: flex;
     gap: 2px;
@@ -1618,54 +1632,88 @@
     box-shadow: 0 1px 5px #1c253020;
   }
   .swatches {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
     margin-top: 14px;
-    column-gap: 12px;
+    container-type: inline-size;
   }
   .swatches button {
-    font-weight: 500;
-    color: #515968;
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    isolation: isolate;
+    overflow: hidden;
+    height: 76px;
+    border-radius: 14px;
+    padding: 10px 12px;
+    color: #141519;
+    background: #f1f3f6;
   }
-  .swatches button[aria-pressed="true"] {
-    font-weight: 650;
-    color: #101319;
+  .swatches.night button {
+    color: white;
+    background: #141519;
+  }
+  .swatches strong {
+    font-size: 12px;
+    font-weight: 550;
+    letter-spacing: -0.2px;
   }
   .swatches span {
-    position: relative;
-    display: block;
-    aspect-ratio: 1.42;
-    overflow: hidden;
-    border-radius: 14px;
-    margin-bottom: 7px;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
   }
   .swatches img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    transition: transform 0.4s;
   }
-  .swatches button:hover img {
-    transform: scale(1.09);
+  @media (prefers-reduced-motion: no-preference) {
+    .swatches img {
+      transition: transform 0.28s;
+    }
+    .swatches button:hover img {
+      transform: scale(1.055);
+    }
   }
-  .swatches [aria-pressed="true"] span {
+  .swatches [aria-pressed="true"] {
     outline: 2px solid #191b20;
     outline-offset: 2px;
   }
   .swatches i {
-    position: absolute;
-    right: 5px;
-    bottom: 5px;
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: 17px;
+    height: 17px;
     border-radius: 50%;
     color: white;
     background: #141519;
   }
+  .swatches.night i {
+    color: #141519;
+    background: white;
+  }
   .swatches :global(svg.lucide) {
-    width: 13px;
-    height: 13px;
+    width: 12px;
+    height: 12px;
     stroke-width: 2.6;
+  }
+  @container (max-width: 360px) {
+    .swatches button {
+      padding: 8px;
+      border-radius: 11px;
+    }
+    .swatches strong {
+      font-size: 11px;
+    }
+  }
+  @container (max-width: 300px) {
+    .swatches i {
+      position: absolute;
+      bottom: 6px;
+      right: 6px;
+    }
   }
   .wallet-toggle,
   .wallet-heading {
@@ -1796,12 +1844,7 @@
       position: static;
     }
     .swatches {
-      font-size: 12px;
-      gap: 12px 8px;
-    }
-    .swatches span {
-      border-radius: 10px;
-      aspect-ratio: 1.15;
+      gap: 9px;
     }
   }
 </style>

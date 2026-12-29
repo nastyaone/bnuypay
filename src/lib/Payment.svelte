@@ -390,6 +390,7 @@
       preview,
       opening: opening && !preview,
       dark: theme.dark,
+      gradient: !!theme.gradient,
     },
   ]}
   style:--bunny-size={p.bunnySize === "Small"
@@ -397,12 +398,11 @@
     : p.bunnySize === "Large"
       ? "104px"
       : "78px"}
-  style:--art-opacity={theme.opacity}
   style:--art-filter={theme.filter}
   style:--bg={theme.base}
   style:--ink={theme.ink}
   style:--paper={theme.paper}
-  style:--art={`url("${theme.art}")`}
+  style:--art={theme.backgroundImage}
   style:--curve={p.shape === "Round"
     ? "32px"
     : p.shape === "Soft"
@@ -1120,15 +1120,22 @@
     pointer-events: none;
     background:
       var(--wash),
-      var(--art) center bottom/var(--art-size, cover) no-repeat,
+      var(--art) var(--focus, center) bottom/var(--art-size, cover) no-repeat,
       var(--bg);
-    opacity: var(--art-opacity);
     filter: var(--art-filter);
-    transition:
-      opacity 0.25s,
-      filter 0.25s;
+    transition: filter 0.25s;
   }
-  .payment:is(.Cloud, .Dusk, .Sakura, .Iris, .Ember) {
+  .payment.gradient::after {
+    background: var(--art);
+  }
+  .payment.Sakura {
+    --focus: 80%;
+  }
+  /* Keep the sun in view when the sides are cropped. */
+  .payment.Dusk {
+    --focus: 86%;
+  }
+  .payment.Cloud:not(.dark) {
     --art-size: 100% min(65%, 480px);
     --wash: linear-gradient(
       #fff,
@@ -1145,7 +1152,6 @@
       transform: translate(var(--dx, 0), var(--dy, 0));
       transition:
         transform 0.8s ease-out,
-        opacity 0.25s,
         filter 0.25s;
     }
     .payment {

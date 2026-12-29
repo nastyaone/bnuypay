@@ -174,3 +174,20 @@ test("intensity preserves the selected scene, including the landing sky", () => 
     }
   }
 });
+
+test("Subtle replaces the entire illustration with a gradient in both modes", () => {
+  for (const theme of Object.keys(themes) as (keyof typeof themes)[]) {
+    for (const dark of [false, true]) {
+      const subtle = backgroundFor({ theme, dark, intensity: "Subtle" });
+      expect(subtle.backgroundImage).toMatch(
+        /^linear-gradient\(#[\da-f]{6},#[\da-f]{6}\)$/,
+      );
+      expect(subtle.filter).toBe("none");
+      for (const intensity of ["Normal", "Vivid"] as const) {
+        const scene = backgroundFor({ theme, dark, intensity });
+        expect(scene.gradient).toBeNull();
+        expect(scene.backgroundImage).toBe(`url("${scene.art}")`);
+      }
+    }
+  }
+});
